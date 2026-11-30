@@ -81,6 +81,7 @@ void TilingEngine::stop() {
   model_.clear();
   ignored_.clear();
   pending_.clear();
+  opening_.clear();
   restoreBeforeTile_.clear();
   moving_.clear();
   placed_.clear();
@@ -106,6 +107,11 @@ void TilingEngine::handle(const WindowEvent& event) {
       if (model_.contains(hwnd)) break;
       const auto rejected = ignored_.find(hwnd);
       if (rejected != ignored_.end() && rejected->second == Ignored::Lasting) break;
+      // A window that opens maximized (the app restores its last state) is not the user's
+      // request for the full monitor: the first look restores it, like the startup scan does.
+      if (event.kind == EventKind::Show && rejected == ignored_.end() && !model_.isFloating(hwnd)) {
+        opening_.insert(hwnd);
+      }
       scheduleEvaluate(hwnd, 0, 0, false);
       break;
     }
@@ -378,7 +384,10 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
   if (model_.contains(hwnd)) return;
   if (model_.isFloating(hwnd) && !force) return;
 
-  if ((initialScan || force) && facts->zoomed && !facts->iconic) restoreBeforeTile_.insert(hwnd);
+  const bool opening = opening_.erase(hwnd) != 0;
+  if ((initialScan || force || opening) && facts->zoomed && !facts->iconic) {
+    restoreBeforeTile_.insert(hwnd);
+  }
   if (facts->iconic) restoreBeforeTile_.erase(hwnd);
   WindowFacts candidate = *facts;
   if (restoreBeforeTile_.count(hwnd) && facts->zoomed) {
@@ -417,6 +426,7 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
 }
 
 void TilingEngine::forget(WindowId hwnd, bool dropFloat) {
+  opening_.erase(hwnd);
   restoreBeforeTile_.erase(hwnd);
   placed_.erase(hwnd);
   clamped_.erase(hwnd);

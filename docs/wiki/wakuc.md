@@ -177,7 +177,9 @@ The tiler is enabled by default on a live desktop. A shell can turn it off, or w
 
 On load or shell reload, the tiler restores and tiles eligible maximized windows without taking
 focus. Windows on another virtual desktop wait until that desktop is shown. Minimized windows and
-explicit ignore or float rules stay untouched. Maximizing a window afterward keeps it out of the
+explicit ignore or float rules stay untouched. A window that opens already maximized (Windows
+Settings does when you last maximized it) is restored and tiled the same way. Maximizing a window
+afterward keeps it out of the
 layout until it is restored; `tile retile` does not undo that choice.
 
 When waku's tiler is active, maximizing a window with the square title-bar button auto-hides
