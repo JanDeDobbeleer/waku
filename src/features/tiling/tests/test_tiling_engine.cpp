@@ -392,12 +392,31 @@ TEST(TilingEngine, AShowOfAWindowRejectedForGoodCostsNothing) {
   EXPECT_EQ(rig.placer.queries, before);
 }
 
-TEST(TilingEngine, AShowOfAWindowThatWasMaximizedLooksAgain) {
+TEST(TilingEngine, AWindowThatOpensMaximizedIsRestoredAndTiled) {
   Rig rig;
   rig.engine.start();
   rig.placer.add(1).zoomed = true;
   rig.send(EventKind::Show, 1);
   rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_FALSE(rig.placer.windows[1].zoomed);
+  EXPECT_TRUE(rig.engine.model().contains(1));
+  EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
+}
+
+TEST(TilingEngine, AShowOfAWindowTheUserMaximizedLooksAgainOnceRestored) {
+  Rig rig;
+  rig.engine.start();
+  rig.placer.add(1);
+  rig.send(EventKind::Show, 1);
+  rig.settle();
+  ASSERT_TRUE(rig.engine.model().contains(1));
+  rig.send(EventKind::MinimizeStart, 1);
+  rig.settle();
+  rig.placer.windows[1].zoomed = true;
+  rig.send(EventKind::MinimizeEnd, 1);
+  rig.settle();
+  EXPECT_TRUE(rig.placer.restored.empty());
   EXPECT_FALSE(rig.engine.model().contains(1));
   rig.placer.windows[1].zoomed = false;
   rig.send(EventKind::Show, 1);
@@ -880,7 +899,7 @@ TEST(TilingEngine, WindowsThatAreNotTileableAreNeverPlaced) {
   rig.engine.start();
   rig.placer.add(1).ownProcess = true;
   rig.placer.add(2).className = QStringLiteral("MsoSplash");
-  rig.placer.add(3).zoomed = true;
+  rig.placer.add(3).toolWindow = true;
   rig.placer.add(4).ownedByVisible = true;
   rig.placer.add(5).thickFrame = false;
   for (WindowId id : {1, 2, 3, 4, 5}) rig.send(EventKind::Show, id);
