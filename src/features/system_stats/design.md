@@ -12,6 +12,7 @@ on the services of the same names (`waku.services`, `qml/stat_sources.h`) and th
 | `win32/pdh.*` | `PdhCpuDataSource`: PDH counters for total and per-core load, base and current frequency, core counts. |
 | `win32/memory.*` | `WindowsMemoryDataSource`: `GlobalMemoryStatusEx`, `GetPerformanceInfo`, the swap counter, the cached size. |
 | `win32/battery.*` | `WindowsBatteryDataSource`: `GetSystemPowerStatus` plus the battery IOCTLs for rate, voltage, capacity and health. |
+| `battery_history.*` | Parse Windows' recent battery usage into 24 rolling-hour buckets. |
 | `gpu_engines.*` | pure: `gpuEngineKey`, `gpuUsage` (sums the processes on one engine type of one adapter, the busiest engine type wins) |
 | `win32/gpu.cpp` | `PdhGpuDataSource`: PDH `GPU Engine` utilization and `GPU Adapter Memory` dedicated usage; DXGI for the adapter name and dedicated memory size |
 | `temperature.*` | pure: Kelvin and deci-Celsius to Celsius, plausibility range, `selectCpuTemperature` |
@@ -94,6 +95,10 @@ Live check on the Surface Pro 11th ed. (Snapdragon X Elite, Windows 11 build 263
 - `interval` has a floor of 100 ms. `active = false` stops polling until it is set again.
 - Each sample also feeds a history ring (`historySize`, default 60) that `StatGraph` draws.
 - `Battery.available` is false when the machine has no battery; the widget then hides itself.
+- `Battery.refreshHistory()` starts Windows' `powercfg.exe` directly, asynchronously, with no shell.
+  It reads only recent usage from a private temporary report and removes the report afterward.
+  `batteryHistory` is empty until a valid report is available. Active time is the Windows active
+  state, not a screen-on measurement; levels between discharge readings are estimates.
 - On the offscreen platform and in tests the real data sources are not created by the tests: they
   pass fakes through the second constructor of each service.
 

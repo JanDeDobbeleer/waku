@@ -1,7 +1,14 @@
 #include "features/system_stats/qml/stat_sources.h"
 
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QTimer>
 #include <algorithm>
 #include <limits>
+
+#include "features/system_stats/battery_history.h"
 
 namespace waku::system_stats {
 
@@ -44,10 +51,65 @@ Battery::Battery(QObject* parent) : Battery(createBatteryDataSource(), parent) {
 Battery::Battery(std::shared_ptr<BatteryDataSource> source, QObject* parent)
     : kernel::StatSource(parent), source_(std::move(source)) {}
 
+Battery::~Battery() {
+  if (!historyProcess_) return;
+  disconnect(historyProcess_, nullptr, this, nullptr);
+  historyProcess_->kill();
+  historyProcess_->waitForFinished(2000);
+}
+
 void Battery::sample() {
   sampleAsync(source_, [this](std::optional<BatterySample> s) {
     available_ = s.has_value();
     if (s) sample_ = std::move(*s);
+  });
+}
+
+void Battery::refreshHistory() {
+  if (historyProcess_) return;
+  auto dir = std::make_shared<QTemporaryDir>();
+  if (!dir->isValid()) return;
+  const QString output = dir->filePath(QStringLiteral("battery.xml"));
+  auto* process = new QProcess(this);
+  historyProcess_ = process;
+  historyDir_ = dir;
+  process->setStandardOutputFile(QProcess::nullDevice());
+  process->setStandardErrorFile(QProcess::nullDevice());
+  const auto cleanup = [this, process] {
+    if (historyProcess_ != process) return;
+    historyProcess_ = nullptr;
+    historyDir_.reset();
+    process->deleteLater();
+  };
+  connect(process, &QProcess::errorOccurred, this, [cleanup](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) cleanup();
+  });
+  connect(process, qOverload<int, QProcess::ExitStatus>(&QProcess::finished), this,
+          [this, output, cleanup](int code, QProcess::ExitStatus status) {
+            if (status == QProcess::NormalExit && code == 0) {
+              QFile file(output);
+              if (file.open(QIODevice::ReadOnly)) {
+                const QVariantMap data =
+                    parseBatteryHistory(file.readAll(), QDateTime::currentDateTimeUtc());
+                if (!data.isEmpty()) {
+                  batteryHistory_ = data;
+                  emit batteryHistoryChanged();
+                }
+              }
+            }
+            cleanup();
+          });
+  const QString systemRoot = qEnvironmentVariable("SystemRoot");
+  if (systemRoot.isEmpty()) {
+    cleanup();
+    return;
+  }
+  process->start(
+      QDir(systemRoot).filePath(QStringLiteral("System32/powercfg.exe")),
+      {QStringLiteral("/batteryreport"), QStringLiteral("/xml"), QStringLiteral("/duration"),
+       QStringLiteral("1"), QStringLiteral("/output"), output});
+  QTimer::singleShot(30000, process, [process] {
+    if (process->state() != QProcess::NotRunning) process->kill();
   });
 }
 

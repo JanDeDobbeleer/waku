@@ -7,7 +7,7 @@ import waku.services as S
 //
 //   displayDevice  the battery as one device. `percentage` is a fraction, 0 to 1 (the Quickshell
 //                  docs define it as energy / energyCapacity); isPresent is false without a
-//                  battery. Windows reports no energy, rate or health, so those stay 0
+//                  battery. Energy, rate and health stay 0 when the battery does not report them
 //   devices        a model (with `values`) of the batteries: one, or none without a battery
 //   onBattery      true on battery power
 //
@@ -53,8 +53,14 @@ UPowerBase {
         device.powerSupply = true;
         device.percentage = b.available ? b.percent / 100 : 0;
         device.state = stateFor(b);
+        device.energy = b.available ? b.energy : 0;
+        device.energyCapacity = b.available ? b.energyCapacity : 0;
+        device.changeRate = b.available ? b.changeRate : 0;
+        device.healthSupported = b.available && b.healthSupported;
+        device.healthPercentage = device.healthSupported ? b.healthPercentage : 0;
         device.timeToEmpty = b.available && !b.plugged && b.timeRemaining > 0 ? b.timeRemaining : 0;
-        device.timeToFull = 0;
+        device.timeToFull = b.available && b.charging && b.energyAvailable && b.changeRate > 0 && b.energyCapacity > b.energy
+                ? (b.energyCapacity - b.energy) / b.changeRate * 3600 : 0;
         device.iconName = !b.available ? "" : "battery-level-" + Math.round(b.percent / 10) * 10 + (b.charging ? "-charging-symbolic" : "-symbolic");
     }
 

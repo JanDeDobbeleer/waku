@@ -5,10 +5,14 @@
 #include <QString>
 #include <QVariantList>
 #include <QVariantMap>
+#include <cmath>
 #include <memory>
 
 #include "features/system_stats/system_stats.h"
 #include "kernel/qml/stat_source.h"
+
+class QProcess;
+class QTemporaryDir;
 
 namespace waku::system_stats {
 
@@ -86,16 +90,44 @@ class Battery : public kernel::StatSource {
   Q_PROPERTY(bool charging READ charging NOTIFY updated)
   Q_PROPERTY(bool plugged READ plugged NOTIFY updated)
   Q_PROPERTY(int timeRemaining READ timeRemaining NOTIFY updated)
+  Q_PROPERTY(double energy READ energy NOTIFY updated)
+  Q_PROPERTY(bool energyAvailable READ energyAvailable NOTIFY updated)
+  Q_PROPERTY(double energyCapacity READ energyCapacity NOTIFY updated)
+  Q_PROPERTY(double changeRate READ changeRate NOTIFY updated)
+  Q_PROPERTY(double healthPercentage READ healthPercentage NOTIFY updated)
+  Q_PROPERTY(bool healthSupported READ healthSupported NOTIFY updated)
+  Q_PROPERTY(QVariantMap batteryHistory READ batteryHistory NOTIFY batteryHistoryChanged)
 
  public:
   explicit Battery(QObject* parent = nullptr);
   Battery(std::shared_ptr<BatteryDataSource> source, QObject* parent);
+  ~Battery() override;
 
   bool available() const { return available_; }
   int percent() const { return sample_.percent; }
   bool charging() const { return sample_.charging; }
   bool plugged() const { return sample_.plugged; }
   int timeRemaining() const { return sample_.timeRemaining; }
+  double energy() const { return energyAvailable() ? sample_.capacity.value_or(0) / 1000.0 : 0; }
+  bool energyAvailable() const {
+    return available_ && !sample_.capacityIsRelative && sample_.capacity.has_value();
+  }
+  double energyCapacity() const {
+    return available_ && !sample_.capacityIsRelative ? sample_.fullCapacity.value_or(0) / 1000.0
+                                                     : 0;
+  }
+  double changeRate() const {
+    return available_ && !sample_.capacityIsRelative ? std::abs(sample_.rate.value_or(0)) : 0;
+  }
+  double healthPercentage() const {
+    return healthSupported() ? sample_.healthPercent.value_or(0) : 0;
+  }
+  bool healthSupported() const { return available_ && sample_.healthPercent.has_value(); }
+  QVariantMap batteryHistory() const { return batteryHistory_; }
+  Q_INVOKABLE void refreshHistory();
+
+ signals:
+  void batteryHistoryChanged();
 
  protected:
   void sample() override;
@@ -104,6 +136,9 @@ class Battery : public kernel::StatSource {
   std::shared_ptr<BatteryDataSource> source_;
   BatterySample sample_;
   bool available_ = false;
+  QProcess* historyProcess_ = nullptr;
+  std::shared_ptr<QTemporaryDir> historyDir_;
+  QVariantMap batteryHistory_;
 };
 
 // GPU load and dedicated video memory from the PDH "GPU Engine" and "GPU Adapter Memory" counters.

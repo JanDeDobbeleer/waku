@@ -105,6 +105,7 @@ std::optional<BatterySample> WindowsBatteryDataSource::read() {
 
   BATTERY_INFORMATION info{};
   if (queryValue(battery, tag, BatteryInformation, &info, sizeof(info))) {
+    out.capacityIsRelative = (info.Capabilities & BATTERY_CAPACITY_RELATIVE) != 0;
     if (info.DesignedCapacity != BATTERY_UNKNOWN_CAPACITY)
       out.designedCapacity = info.DesignedCapacity;
     if (info.FullChargedCapacity != BATTERY_UNKNOWN_CAPACITY)
