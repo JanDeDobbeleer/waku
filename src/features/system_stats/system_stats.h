@@ -42,6 +42,7 @@ struct BatterySample {
   std::optional<std::uint32_t> capacity;
   std::optional<std::uint32_t> fullCapacity;
   std::optional<std::uint32_t> designedCapacity;
+  bool capacityIsRelative = true;
   std::optional<double> temperature;
   std::optional<std::uint32_t> cycleCount;
   std::optional<std::string> chemistry;

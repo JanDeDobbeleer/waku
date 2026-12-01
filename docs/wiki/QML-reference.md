@@ -15,6 +15,15 @@ their complete property metadata. The current development version can differ fro
 Widget and service names can overlap. Use `import waku.services as S` and refer to a service as
 `S.Name` when also importing `waku.widgets`.
 
+`S.Battery` exposes `energy` and `energyCapacity` in Wh, `energyAvailable`, `changeRate` in watts, and
+`healthPercentage` when `healthSupported` is true. Values are zero when unavailable. The same
+readings are available on `Quickshell.Services.UPower.UPower.displayDevice`.
+
+`S.Battery.refreshHistory()` asynchronously reads the Windows battery report. When available,
+`batteryHistory` holds 24 hourly `columns` and the rolling-day `activeSeconds` and `usedPercent`.
+`activeSeconds` is Windows' active-state time, not necessarily screen-on time. Missing or estimated
+chart readings are marked by their `level` and `measured` values.
+
 The built-in widgets include `ActiveLayout`, `Battery`, `Bluetooth`, `Calendar`, `Clock`,
 `ControlCenter`, `Cpu`, `GitHub`, `Media`, `Memory`, `Notifications`, `Taskbar`, `Tray`,
 `Volume`, `WallpaperGallery`, `Wallpapers`, `Wifi` and `Workspaces`. Their QML files in the

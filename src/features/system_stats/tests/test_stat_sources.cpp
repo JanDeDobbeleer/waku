@@ -157,6 +157,12 @@ TEST(BatterySource, ExposesTheSample) {
   EXPECT_TRUE(battery.charging());
   EXPECT_TRUE(battery.plugged());
   EXPECT_EQ(battery.timeRemaining(), 90);
+  EXPECT_DOUBLE_EQ(battery.energy(), 40.0);
+  EXPECT_TRUE(battery.energyAvailable());
+  EXPECT_DOUBLE_EQ(battery.energyCapacity(), 50.0);
+  EXPECT_DOUBLE_EQ(battery.changeRate(), 12.5);
+  EXPECT_TRUE(battery.healthSupported());
+  EXPECT_DOUBLE_EQ(battery.healthPercentage(), 90.0);
 }
 
 TEST(BatterySource, ReportsUnavailableWithoutABattery) {
@@ -166,6 +172,21 @@ TEST(BatterySource, ReportsUnavailableWithoutABattery) {
   battery.componentComplete();
   ASSERT_TRUE(waitFor([&] { return battery.ready(); }));  // a sample arrived: there is just none
   EXPECT_FALSE(battery.available());
+  EXPECT_FALSE(battery.healthSupported());
+  EXPECT_DOUBLE_EQ(battery.energy(), 0.0);
+  EXPECT_FALSE(battery.energyAvailable());
+}
+
+TEST(BatterySource, DoesNotReportRelativeCapacityAsEnergy) {
+  auto fake = std::make_shared<FakeBattery>();
+  fake->relative = true;
+  Battery battery(fake, nullptr);
+  battery.componentComplete();
+  ASSERT_TRUE(waitFor([&] { return battery.ready(); }));
+  EXPECT_DOUBLE_EQ(battery.energy(), 0.0);
+  EXPECT_DOUBLE_EQ(battery.energyCapacity(), 0.0);
+  EXPECT_DOUBLE_EQ(battery.changeRate(), 0.0);
+  EXPECT_TRUE(battery.healthSupported());
 }
 
 TEST(StatSource, KeepsTheLastSamplesInTheHistoryRing) {

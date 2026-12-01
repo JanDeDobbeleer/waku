@@ -108,9 +108,15 @@ class FakeBattery final : public FakeSource<BatteryDataSource, std::optional<Bat
     s.charging = true;
     s.plugged = true;
     s.timeRemaining = 90;
+    s.capacity = 40000;
+    s.fullCapacity = 50000;
+    s.capacityIsRelative = relative;
+    s.rate = -12.5;
+    s.healthPercent = 90.0;
     return s;
   }
   std::atomic<bool> present{true};
+  std::atomic<bool> relative{false};
 };
 
 }  // namespace waku::system_stats::testing

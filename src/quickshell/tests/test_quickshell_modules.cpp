@@ -238,6 +238,12 @@ Item {
         property bool charging: false
         property bool plugged: false
         property int timeRemaining: 3600
+        property real energy: 40
+        property bool energyAvailable: true
+        property real energyCapacity: 50
+        property real changeRate: 10
+        property bool healthSupported: true
+        property real healthPercentage: 90
         signal updated
     }
     Component.onCompleted: UPower.backend = fake
@@ -247,6 +253,11 @@ Item {
     property bool batMode: UPower.onBattery
     property int devices: UPower.devices.values.length
     property real toEmpty: UPower.displayDevice.timeToEmpty
+    property real toFull: UPower.displayDevice.timeToFull
+    property real energy: UPower.displayDevice.energy
+    property real rate: UPower.displayDevice.changeRate
+    property real health: UPower.displayDevice.healthPercentage
+    property bool healthSupported: UPower.displayDevice.healthSupported
     property bool laptop: UPower.displayDevice.isLaptopBattery
     property bool stateIsDischarging: UPower.displayDevice.state === UPowerDeviceState.Discharging
     property string stateName: UPowerDeviceState.toString(UPower.displayDevice.state)
@@ -261,6 +272,10 @@ Item {
   EXPECT_TRUE(l.get("batMode").toBool());
   EXPECT_EQ(l.get("devices").toInt(), 1);
   EXPECT_EQ(l.get("toEmpty").toInt(), 3600);
+  EXPECT_DOUBLE_EQ(l.get("energy").toDouble(), 40);
+  EXPECT_DOUBLE_EQ(l.get("rate").toDouble(), 10);
+  EXPECT_TRUE(l.get("healthSupported").toBool());
+  EXPECT_DOUBLE_EQ(l.get("health").toDouble(), 90);
   EXPECT_TRUE(l.get("laptop").toBool());
 
   fake->setProperty("charging", true);
@@ -271,10 +286,17 @@ Item {
   EXPECT_DOUBLE_EQ(l.get("pct").toDouble(), 1.0);
   EXPECT_FALSE(l.get("batMode").toBool());
   EXPECT_EQ(l.get("toEmpty").toInt(), 0);
+  EXPECT_DOUBLE_EQ(l.get("toFull").toDouble(), 3600);
+
+  fake->setProperty("energyAvailable", false);
+  l.call(fake, "updated");
+  EXPECT_DOUBLE_EQ(l.get("toFull").toDouble(), 0);
 
   fake->setProperty("available", false);
   l.call(fake, "updated");
   EXPECT_FALSE(l.get("present").toBool());
+  EXPECT_FALSE(l.get("healthSupported").toBool());
+  EXPECT_DOUBLE_EQ(l.get("energy").toDouble(), 0);
   EXPECT_EQ(l.get("devices").toInt(), 0);
 }
 
