@@ -651,6 +651,97 @@ TEST(TilingEngine, AWindowThatOpensMaximizedIsRestoredAndTiled) {
   EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
 }
 
+TEST(TilingEngine, AWindowThatUncloaksMaximizedStartsTiled) {
+  Rig rig;
+  rig.engine.start();
+  auto& window = rig.placer.add(1);
+  window.cloaked = true;
+  window.title.clear();
+  rig.send(EventKind::Show, 1);
+  rig.scheduler.advance(0);
+  EXPECT_TRUE(rig.placer.restored.empty());
+
+  window.title = QStringLiteral("ready");
+  rig.send(EventKind::NameChange, 1);
+  window.cloaked = false;
+  window.zoomed = true;
+  rig.send(EventKind::Uncloaked, 1);
+  rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
+
+  window.zoomed = true;
+  rig.engine.retileAll();
+  rig.settle();
+  EXPECT_EQ(rig.placer.restored.size(), 1u);
+  EXPECT_TRUE(window.zoomed);
+}
+
+TEST(TilingEngine, AStartupWindowThatUncloaksMaximizedStartsTiled) {
+  Rig rig;
+  auto& window = rig.placer.add(1);
+  window.cloaked = true;
+  rig.engine.start();
+  rig.settle();
+  window.cloaked = false;
+  window.zoomed = true;
+  rig.send(EventKind::Uncloaked, 1);
+  rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
+}
+
+TEST(TilingEngine, AWindowThatUncloaksMaximizedStillHonorsFloatRules) {
+  Rig rig;
+  TilingSettings settings = rig.engine.settings();
+  settings.rules = parseRules({QVariantMap{{QStringLiteral("process"), QStringLiteral("app.exe")},
+                                           {QStringLiteral("action"), QStringLiteral("float")}}})
+                       .rules;
+  rig.engine.setSettings(settings);
+  rig.engine.start();
+  auto& window = rig.placer.add(1);
+  window.cloaked = true;
+  rig.send(EventKind::Show, 1);
+  rig.settle();
+  window.cloaked = false;
+  window.zoomed = true;
+  rig.send(EventKind::Uncloaked, 1);
+  rig.settle();
+  EXPECT_TRUE(rig.placer.restored.empty());
+  EXPECT_TRUE(rig.engine.model().isFloating(1));
+}
+
+TEST(TilingEngine, AWindowThatBecomesMaximizedDuringTitleRetriesStartsTiled) {
+  Rig rig;
+  rig.engine.start();
+  auto& window = rig.placer.add(1);
+  window.title.clear();
+  rig.send(EventKind::Show, 1);
+  rig.scheduler.advance(0);
+  window.zoomed = true;
+  rig.scheduler.advance(TilingEngine::kRetryMs);
+  EXPECT_TRUE(rig.placer.restored.empty());
+  window.title = QStringLiteral("ready");
+  rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
+}
+
+TEST(TilingEngine, AWindowThatGetsItsTitleAfterRetriesIsStillNew) {
+  Rig rig;
+  rig.engine.start();
+  auto& window = rig.placer.add(1);
+  window.title.clear();
+  rig.send(EventKind::Show, 1);
+  rig.settle();
+  window.title = QStringLiteral("ready");
+  window.zoomed = true;
+  rig.send(EventKind::NameChange, 1);
+  rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
+}
+
 TEST(TilingEngine, AMinimizedMaximizedWindowReturnsToTiling) {
   Rig rig;
   rig.engine.start();

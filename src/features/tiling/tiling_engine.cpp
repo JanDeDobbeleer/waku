@@ -80,7 +80,10 @@ void TilingEngine::start() {
   // Let the shell finish setting its rules before taking over existing windows.
   const std::vector<WindowId> candidates = placer_.candidates();
   if (orderStore_) initialPending_.insert(candidates.begin(), candidates.end());
-  for (const WindowId hwnd : candidates) scheduleEvaluate(hwnd, 0, 0, false, true);
+  for (const WindowId hwnd : candidates) {
+    opening_.insert(hwnd);
+    scheduleEvaluate(hwnd, 0, 0, false, true);
+  }
   if (initialPending_.empty()) finishInitialScan();
   retileAll();
 }
@@ -127,7 +130,7 @@ void TilingEngine::handle(const WindowEvent& event) {
       const auto rejected = ignored_.find(hwnd);
       if (rejected != ignored_.end() && rejected->second == Ignored::Lasting) break;
       // A window that opens maximized (the app restores its last state) is not the user's
-      // request for the full monitor: the first look restores it, like the startup scan does.
+      // request for the full monitor: restore it once it is ready, like the startup scan does.
       if (event.kind == EventKind::MinimizeEnd || rejected == ignored_.end()) {
         opening_.insert(hwnd);
       }
@@ -421,7 +424,7 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
   if (model_.contains(hwnd)) return;
   if (model_.isFloating(hwnd) && !force) return;
 
-  const bool opening = opening_.erase(hwnd) != 0;
+  const bool opening = opening_.count(hwnd) != 0;
   if ((initialScan || force || opening) && facts->zoomed && !facts->iconic &&
       (!facts->fullscreen || force)) {
     restoreBeforeTile_.insert(hwnd);
@@ -447,6 +450,10 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
   }
   const Eligibility eligibility =
       classify(candidate, settings_.rules, settings_.selfElevated, force);
+  if (eligibility.verdict != Verdict::Retry &&
+      !(eligibility.verdict == Verdict::Ignore && eligibility.reason == QLatin1String("cloaked"))) {
+    opening_.erase(hwnd);
+  }
   switch (eligibility.verdict) {
     case Verdict::Ignore:
       if (eligibility.reason != QStringLiteral("cloaked")) restoreBeforeTile_.erase(hwnd);
