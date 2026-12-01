@@ -111,6 +111,7 @@ class FakeWindowPlacer final : public WindowPlacer {
   }
   std::optional<WindowFacts> query(WindowId hwnd) override {
     ++queries;
+    if (onQuery) onQuery(hwnd);
     const auto found = windows.find(hwnd);
     if (found == windows.end()) return std::nullopt;
     return found->second;
@@ -182,6 +183,7 @@ class FakeWindowPlacer final : public WindowPlacer {
   std::set<WindowId> delayedRestores;
   std::function<QRect(WindowId, const QRect&)> clamp;
   std::function<void(WindowId, const QRect&)> onPlace;
+  std::function<void(WindowId)> onQuery;
   std::vector<Placement> placements;
   std::vector<WindowId> cloakedPlacements;
   std::vector<WindowId> activated;
