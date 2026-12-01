@@ -27,7 +27,9 @@ struct WindowFacts {
   bool caption = false;         // WS_CAPTION
   bool elevated = false;        // its process runs elevated
   bool ownProcess = false;      // a window of waku itself
-  QString processName;          // "notepad.exe"; empty when unknown
+  std::uint32_t processId = 0;
+  std::uint64_t processStart = 0;
+  QString processName;  // "notepad.exe"; empty when unknown
   QString className;
   QString title;
   MonitorId monitor = 0;  // the monitor with the largest share of the window

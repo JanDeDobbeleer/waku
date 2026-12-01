@@ -63,6 +63,7 @@ class Tiling : public QObject, public TilingControl {
     std::unique_ptr<WindowPlacer> placer;
     std::unique_ptr<TilingHooks> hooks;
     std::unique_ptr<Scheduler> scheduler;
+    std::unique_ptr<TilingOrderStore> orderStore;
     bool selfElevated = false;
     bool watchScreens = true;
     int screenDebounceMs = 400;
@@ -155,6 +156,7 @@ class Tiling : public QObject, public TilingControl {
   std::unique_ptr<WindowPlacer> placer_;
   std::unique_ptr<TilingHooks> hooks_;
   std::unique_ptr<Scheduler> scheduler_;
+  std::unique_ptr<TilingOrderStore> orderStore_;
   std::unique_ptr<TilingEngine> engine_;
   QString currentLayout_;
   QTimer screenTimer_;

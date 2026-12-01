@@ -235,6 +235,55 @@ bool TilingModel::raiseInStack(WindowId hwnd) {
   return true;
 }
 
+void TilingModel::restoreSlots(const WorkspaceKey& key, const std::vector<Slot>& groups) {
+  const auto found = stacks_.find(key);
+  if (found == stacks_.end()) return;
+  std::set<WindowId> used;
+  std::vector<Slot> restored;
+  for (const Slot& saved : groups) {
+    Slot slot;
+    const WindowId top =
+        saved.windows.empty() || saved.top >= saved.windows.size() ? 0 : saved.topWindow();
+    for (WindowId hwnd : saved.windows) {
+      if (keyOf(hwnd) != key || !used.insert(hwnd).second) continue;
+      if (hwnd == top) slot.top = slot.windows.size();
+      slot.windows.push_back(hwnd);
+    }
+    if (!slot.windows.empty()) restored.push_back(std::move(slot));
+  }
+  for (const Slot& current : found->second) {
+    Slot slot;
+    const WindowId top = current.topWindow();
+    for (WindowId hwnd : current.windows) {
+      if (!used.insert(hwnd).second) continue;
+      if (hwnd == top) slot.top = slot.windows.size();
+      slot.windows.push_back(hwnd);
+    }
+    if (!slot.windows.empty()) restored.push_back(std::move(slot));
+  }
+  const auto view = views_.find(key);
+  if (view != views_.end()) {
+    for (const Slot& slot : restored) {
+      const WindowId newTop = slot.topWindow();
+      if (view->second.weights.count(newTop)) continue;
+      for (const Slot& oldSlot : found->second) {
+        const WindowId oldTop = oldSlot.topWindow();
+        if (oldTop == newTop ||
+            std::find(slot.windows.begin(), slot.windows.end(), oldTop) == slot.windows.end()) {
+          continue;
+        }
+        const auto weight = view->second.weights.find(oldTop);
+        if (weight != view->second.weights.end()) {
+          view->second.weights[newTop] = weight->second;
+          view->second.weights.erase(weight);
+          break;
+        }
+      }
+    }
+  }
+  found->second = std::move(restored);
+}
+
 void TilingModel::clear() {
   views_.clear();
   stacks_.clear();

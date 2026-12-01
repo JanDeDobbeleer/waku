@@ -123,10 +123,16 @@ class Win32WindowPlacer final : public WindowPlacer {
 
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
+    facts.processId = pid;
     facts.ownProcess = pid == GetCurrentProcessId();
     if (pid && !facts.ownProcess) {
       HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
       if (process) {
+        FILETIME created = {}, exited = {}, kernel = {}, user = {};
+        if (GetProcessTimes(process, &created, &exited, &kernel, &user)) {
+          facts.processStart =
+              (static_cast<std::uint64_t>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+        }
         wchar_t path[MAX_PATH] = {};
         DWORD length = MAX_PATH;
         if (QueryFullProcessImageNameW(process, 0, path, &length)) {

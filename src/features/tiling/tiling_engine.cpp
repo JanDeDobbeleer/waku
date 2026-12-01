@@ -37,10 +37,16 @@ class QtScheduler final : public Scheduler {
 
 std::unique_ptr<Scheduler> makeQtScheduler() { return std::make_unique<QtScheduler>(); }
 
-TilingEngine::TilingEngine(WindowPlacer& placer, Scheduler& scheduler)
-    : placer_(placer), scheduler_(scheduler) {}
+TilingEngine::TilingEngine(WindowPlacer& placer, Scheduler& scheduler, TilingOrderStore* orderStore)
+    : placer_(placer), scheduler_(scheduler), orderStore_(orderStore) {}
 
-TilingEngine::~TilingEngine() = default;
+TilingEngine::~TilingEngine() {
+  try {
+    if (running_ && initialPending_.empty()) saveOrder();
+  } catch (...) {
+    qWarning() << "tiling: could not save window order";
+  }
+}
 
 void TilingEngine::defer(int ms, std::function<void()> task) {
   std::weak_ptr<bool> weak = alive_;
@@ -70,17 +76,26 @@ void TilingEngine::start() {
   if (running_) return;
   running_ = true;
   currentDesktop_ = placer_.currentDesktop();
+  savedOrder_ = orderStore_ ? orderStore_->load() : SavedOrder{};
   // Let the shell finish setting its rules before taking over existing windows.
-  for (const WindowId hwnd : placer_.candidates()) scheduleEvaluate(hwnd, 0, 0, false, true);
+  const std::vector<WindowId> candidates = placer_.candidates();
+  if (orderStore_) initialPending_.insert(candidates.begin(), candidates.end());
+  for (const WindowId hwnd : candidates) scheduleEvaluate(hwnd, 0, 0, false, true);
+  if (initialPending_.empty()) finishInitialScan();
   retileAll();
 }
 
 void TilingEngine::stop() {
+  if (running_ && initialPending_.empty()) saveOrder();
   running_ = false;
   paused_ = false;
   model_.clear();
   ignored_.clear();
   pending_.clear();
+  initialPending_.clear();
+  temporarilyMissing_.clear();
+  orderSaveScheduled_ = false;
+  savedOrder_.clear();
   opening_.clear();
   restoreBeforeTile_.clear();
   moving_.clear();
@@ -105,11 +120,15 @@ void TilingEngine::handle(const WindowEvent& event) {
       // Tooltips, menus and other transient windows show all the time: skip those that were
       // rejected for good.
       if (model_.contains(hwnd)) break;
+      if (model_.isFloating(hwnd)) {
+        temporarilyMissing_.insert(hwnd);
+        model_.setFloating(hwnd, false);
+      }
       const auto rejected = ignored_.find(hwnd);
       if (rejected != ignored_.end() && rejected->second == Ignored::Lasting) break;
       // A window that opens maximized (the app restores its last state) is not the user's
       // request for the full monitor: the first look restores it, like the startup scan does.
-      if (event.kind == EventKind::Show && rejected == ignored_.end() && !model_.isFloating(hwnd)) {
+      if (event.kind == EventKind::MinimizeEnd || rejected == ignored_.end()) {
         opening_.insert(hwnd);
       }
       scheduleEvaluate(hwnd, 0, 0, false);
@@ -139,15 +158,24 @@ void TilingEngine::handle(const WindowEvent& event) {
       if (!model_.contains(hwnd)) break;  // most hides are of windows the tiler never held
       const std::optional<WindowFacts> facts = placer_.state(hwnd);
       if (facts && facts->visible) break;  // a hide of a child or a transient state
+      saveOrder();
+      temporarilyMissing_.insert(hwnd);
       forget(hwnd, false);
       break;
     }
     case EventKind::Destroy:
+      temporarilyMissing_.erase(hwnd);
       forget(hwnd, true);
       ignored_.erase(hwnd);
       pending_.erase(hwnd);
       break;
     case EventKind::MinimizeStart:
+      if (model_.contains(hwnd)) {
+        saveOrder();
+        temporarilyMissing_.insert(hwnd);
+      } else if (model_.isFloating(hwnd)) {
+        temporarilyMissing_.insert(hwnd);
+      }
       forget(hwnd, false);
       break;
     case EventKind::MoveSizeStart:
@@ -257,6 +285,8 @@ void TilingEngine::onMoveSizeEnd(WindowId hwnd) {
   if (!cancelled && !wasResize && !sizeChanged && placed != placed_.end() &&
       differs(placed->second, facts->rect)) {
     // The user took this window out of the layout.
+    saveOrder();
+    temporarilyMissing_.insert(hwnd);
     model_.setFloating(hwnd, true);
     placed_.erase(hwnd);
   }
@@ -368,8 +398,13 @@ void TilingEngine::onLocationChange(WindowId hwnd) {
 void TilingEngine::scheduleEvaluate(WindowId hwnd, int ms, int attempt, bool force,
                                     bool initialScan) {
   if (!pending_.insert(hwnd).second) return;
-  defer(ms,
-        [this, hwnd, attempt, force, initialScan] { evaluate(hwnd, attempt, force, initialScan); });
+  defer(ms, [this, hwnd, attempt, force, initialScan] {
+    evaluate(hwnd, attempt, force, initialScan);
+    if (initialScan && initialPending_.count(hwnd) && !pending_.count(hwnd)) {
+      initialPending_.erase(hwnd);
+      if (initialPending_.empty()) finishInitialScan();
+    }
+  });
 }
 
 void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initialScan) {
@@ -385,11 +420,24 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
   if (model_.isFloating(hwnd) && !force) return;
 
   const bool opening = opening_.erase(hwnd) != 0;
-  if ((initialScan || force || opening) && facts->zoomed && !facts->iconic) {
+  if ((initialScan || force || opening) && facts->zoomed && !facts->iconic &&
+      (!facts->fullscreen || force)) {
     restoreBeforeTile_.insert(hwnd);
   }
   if (facts->iconic) restoreBeforeTile_.erase(hwnd);
   WindowFacts candidate = *facts;
+  // Windows on another desktop are cloaked. Remember previously managed ones without placing them.
+  if (initialScan && candidate.cloaked && !candidate.desktopId.isEmpty() &&
+      candidate.desktopId != currentDesktop_) {
+    for (const SavedWorkspace& workspace : savedOrder_) {
+      if (workspace.key != keyFor(candidate)) continue;
+      for (const SavedSlot& slot : workspace.groups) {
+        for (const SavedWindow& saved : slot.windows) {
+          if (matchesSavedWindow(saved, candidate)) candidate.cloaked = false;
+        }
+      }
+    }
+  }
   if (restoreBeforeTile_.count(hwnd) && facts->zoomed) {
     candidate.zoomed = false;
     // A maximized window can cover the monitor before the app bar reserves its work area.
@@ -409,7 +457,7 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
       break;
     case Verdict::Retry:
       if (attempt < kMaxRetries) {
-        scheduleEvaluate(hwnd, kRetryMs, attempt + 1, force);
+        scheduleEvaluate(hwnd, kRetryMs, attempt + 1, force, initialScan);
       } else {
         ignored_[hwnd] = eligibility.reason == QLatin1String("untitled") ? Ignored::Untitled
                                                                          : Ignored::Transient;
@@ -418,7 +466,19 @@ void TilingEngine::evaluate(WindowId hwnd, int attempt, bool force, bool initial
     case Verdict::Manage: {
       ignored_.erase(hwnd);
       const WorkspaceKey key = keyFor(*facts);
+      if (initialPending_.empty() && temporarilyMissing_.count(hwnd)) saveOrder();
       model_.add(key, hwnd);
+      if (initialPending_.empty()) {
+        for (const SavedWorkspace& workspace : savedOrder_) {
+          if (workspace.key != key) continue;
+          for (const SavedSlot& slot : workspace.groups) {
+            for (const SavedWindow& saved : slot.windows) {
+              if (matchesSavedWindow(saved, *facts)) restoreSavedWorkspace(workspace);
+            }
+          }
+        }
+      }
+      temporarilyMissing_.erase(hwnd);
       requestRetile(key);
       break;
     }
@@ -462,6 +522,7 @@ void TilingEngine::retileAll() {
 
 void TilingEngine::requestRetile(const WorkspaceKey& key) {
   retiles_.insert(key);
+  if (!initialPending_.empty()) return;
   if (flushScheduled_) return;
   flushScheduled_ = true;
   defer(0, [this] { flushRetiles(); });
@@ -473,6 +534,134 @@ void TilingEngine::flushRetiles() {
   const std::set<WorkspaceKey> keys = std::move(retiles_);
   retiles_.clear();
   for (const WorkspaceKey& key : keys) retile(key);
+  if (orderStore_ && !orderSaveScheduled_) {
+    orderSaveScheduled_ = true;
+    defer(200, [this] {
+      orderSaveScheduled_ = false;
+      if (running_) saveOrder();
+    });
+  }
+}
+
+void TilingEngine::finishInitialScan() {
+  for (const SavedWorkspace& workspace : savedOrder_) restoreSavedWorkspace(workspace);
+  if (!retiles_.empty())
+    requestRetile(*retiles_.begin());
+  else
+    saveOrder();
+}
+
+void TilingEngine::restoreSavedWorkspace(const SavedWorkspace& workspace) {
+  std::vector<Slot> groups;
+  for (const SavedSlot& savedSlot : workspace.groups) {
+    Slot slot;
+    for (const SavedWindow& saved : savedSlot.windows) {
+      const auto facts = placer_.query(saved.hwnd);
+      if (!facts || !matchesSavedWindow(saved, *facts) ||
+          model_.keyOf(saved.hwnd) != workspace.key) {
+        continue;
+      }
+      if (saved.hwnd == savedSlot.top) slot.top = slot.windows.size();
+      slot.windows.push_back(saved.hwnd);
+    }
+    if (!slot.windows.empty()) groups.push_back(std::move(slot));
+  }
+  model_.restoreSlots(workspace.key, groups);
+}
+
+void TilingEngine::saveOrder() {
+  if (!orderStore_ || !initialPending_.empty()) return;
+  SavedOrder order;
+  for (const WorkspaceKey& key : model_.keys()) {
+    SavedWorkspace workspace;
+    workspace.key = key;
+    for (const Slot& slot : model_.slotList(key)) {
+      SavedSlot savedSlot;
+      savedSlot.top = slot.topWindow();
+      for (WindowId hwnd : slot.windows) {
+        const auto facts = placer_.query(hwnd);
+        if (!facts || !facts->processId || !facts->processStart || facts->className.isEmpty())
+          continue;
+        savedSlot.windows.push_back(
+            {hwnd, facts->processId, facts->processStart, facts->className});
+      }
+      if (!savedSlot.windows.empty()) workspace.groups.push_back(std::move(savedSlot));
+    }
+    if (!workspace.groups.empty()) order.push_back(std::move(workspace));
+  }
+  for (const SavedWorkspace& previous : savedOrder_) {
+    auto workspace = std::find_if(order.begin(), order.end(), [&](const SavedWorkspace& item) {
+      return item.key == previous.key;
+    });
+    if (workspace == order.end()) {
+      order.push_back({previous.key, {}});
+      workspace = std::prev(order.end());
+    }
+    const auto findGroup = [&](const SavedSlot& oldSlot) {
+      return std::find_if(
+          workspace->groups.begin(), workspace->groups.end(), [&](const SavedSlot& current) {
+            return std::any_of(
+                oldSlot.windows.begin(), oldSlot.windows.end(), [&](const SavedWindow& oldWindow) {
+                  return std::any_of(current.windows.begin(), current.windows.end(),
+                                     [&](const SavedWindow& window) {
+                                       return window.hwnd == oldWindow.hwnd &&
+                                              window.processId == oldWindow.processId &&
+                                              window.processStart == oldWindow.processStart &&
+                                              window.className == oldWindow.className;
+                                     });
+                });
+          });
+    };
+    for (size_t i = 0; i < previous.groups.size(); ++i) {
+      const SavedSlot& oldSlot = previous.groups[i];
+      SavedSlot missing;
+      missing.top = oldSlot.top;
+      for (const SavedWindow& saved : oldSlot.windows) {
+        if (model_.contains(saved.hwnd)) continue;
+        const auto facts = placer_.query(saved.hwnd);
+        if (facts && matchesSavedWindow(saved, *facts) && keyFor(*facts) == previous.key &&
+            (facts->iconic || facts->cloaked || !facts->visible || model_.isFloating(saved.hwnd) ||
+             temporarilyMissing_.count(saved.hwnd))) {
+          missing.windows.push_back(saved);
+        }
+      }
+      if (missing.windows.empty()) continue;
+      auto target = findGroup(oldSlot);
+      if (target != workspace->groups.end()) {
+        for (const SavedWindow& window : missing.windows) {
+          auto old =
+              std::find_if(oldSlot.windows.begin(), oldSlot.windows.end(),
+                           [&](const SavedWindow& item) { return item.hwnd == window.hwnd; });
+          auto before = target->windows.end();
+          for (++old; old != oldSlot.windows.end(); ++old) {
+            before = std::find_if(target->windows.begin(), target->windows.end(),
+                                  [&](const SavedWindow& item) { return item.hwnd == old->hwnd; });
+            if (before != target->windows.end()) break;
+          }
+          target->windows.insert(before, window);
+        }
+        if (std::any_of(missing.windows.begin(), missing.windows.end(),
+                        [&](const SavedWindow& w) { return w.hwnd == missing.top; })) {
+          target->top = missing.top;
+        }
+        continue;
+      }
+      auto before = workspace->groups.end();
+      for (size_t j = i + 1; j < previous.groups.size(); ++j) {
+        before = findGroup(previous.groups[j]);
+        if (before != workspace->groups.end()) break;
+      }
+      workspace->groups.insert(before, std::move(missing));
+    }
+  }
+  order.erase(
+      std::remove_if(order.begin(), order.end(),
+                     [](const SavedWorkspace& workspace) { return workspace.groups.empty(); }),
+      order.end());
+  if (!orderStore_->save(order)) {
+    qWarning() << "tiling: could not save window order";
+  }
+  savedOrder_ = std::move(order);
 }
 
 void TilingEngine::retile(const WorkspaceKey& key) {
@@ -656,6 +845,8 @@ FloatOutcome TilingEngine::setForegroundFloating(std::optional<bool> floating) {
   if (wantFloat) {
     if (!managed) return FloatOutcome::Unchanged;
     const std::optional<WorkspaceKey> key = model_.keyOf(hwnd);
+    saveOrder();
+    temporarilyMissing_.insert(hwnd);
     model_.setFloating(hwnd, true);
     placed_.erase(hwnd);
     if (key) requestRetile(*key);

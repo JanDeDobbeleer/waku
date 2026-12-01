@@ -21,6 +21,7 @@ Component.onCompleted: {
 |---|---|
 | `layouts.*` | pure geometry: `layoutSlots`, `outerRect` (border compensation), names |
 | `tiling_model.*` | per `(HMONITOR, desktop GUID)` ordered slots (a slot is one window or a stack of windows), layout override, float set |
+| `tiling_order.*` | atomic, per-config snapshots of slot order and window identity |
 | `tiling_rules.*` | user rules (`process`, `class`, `title` regex -> `ignore` or `float`) and `classify`, the eligibility function |
 | `window_placer.h` | the interface to the machine: enumerate, query facts, work area, shown desktop, `place`, `raise`, `activate` |
 | `tiling_engine.*` | the behaviour: events in, placements out |
@@ -47,7 +48,7 @@ waku's own process are skipped by the hook (`WINEVENT_SKIPOWNPROCESS`).
   100 ms, five times at most. `NameChange` looks again only at a window that is new or was rejected
   for want of a title.
 - **A window goes.** `Destroy`, `Hide` of a hidden window, and `MinimizeStart` take it out of its
-  stack. `MinimizeEnd` evaluates it again; it returns at the end of the stack.
+  stack. A hidden or minimized window returns to its remembered slot when eligible again.
 - **Cloak.** A desktop switch cloaks every window of the old desktop. A cloaked window whose
   desktop is not the shown one keeps its place in that desktop's stack; one that cloaked itself
   on the shown desktop leaves. The decision waits 150 ms because the registry value that names the
@@ -83,7 +84,8 @@ completion checks; a hung window cannot block the bar or cause an endless retry.
 virtual desktop wait until that desktop is shown. Minimized windows and ignore or float rules
 remain untouched. A window that opens maximized (an app that restores its last state, such as
 Windows Settings) is restored the same way at its first look, so it takes a slot and the panels stay
-visible. Later maximization stays under the user's control until the next load or reload,
+visible. A maximized window is also restored into tiling when it returns from minimization.
+Later maximization stays under the user's control until the next load or reload,
 or an explicit `tile toggle`: on a maximized window, that command requests the same bounded
 restoration before tiling instead of floating it. The host auto-hides docked panels during
 maximization, releases their work area, and restores their reservation once maximization ends.
@@ -200,8 +202,11 @@ as before. The layout counts slots, not windows.
 
 ## Decisions
 
-- State is in memory only. A reload of the shell builds a new service, which scans the open
-  windows again; floats chosen with `toggle` are forgotten.
+- Slot order and stacks are saved atomically per config under `%LOCALAPPDATA%\waku`. A reload or
+  restart matches each window by handle, process ID, process start time and class, then restores
+  its slot. Closed or replaced windows are discarded. The snapshot cannot restore windows after
+  their applications or Windows restart. Floats chosen with `toggle` are forgotten on restart;
+  explicit float rules still apply. A manually floated window is evaluated again when reshown.
 - One layout name per workspace, set by `wakuc tile layout`; `Tiling.layout` is the default for
   workspaces without one and clears the overrides when it changes.
 - New windows go to the end of the stack; the first window is the main one.
@@ -212,7 +217,7 @@ as before. The layout counts slots, not windows.
 - Keyboard Snap (Win+Arrow) and a maximize emit no event the tiler hooks, so a snapped window is
   noticed at the next retile; a window maximized or restored by the user takes or frees its slot
   only then. `retile` fixes it by hand.
-- No per-monitor gap and no persistence. Flips, ratio, weights and monocle live in
+- No per-monitor gap. Flips, ratio, weights and monocle live in
   memory per workspace.
 - Exclusive-fullscreen games are detected only by their bounds.
 - UWP frames (`ApplicationFrameWindow`) that animate their size can clamp for a moment.

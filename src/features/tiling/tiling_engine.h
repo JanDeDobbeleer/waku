@@ -11,6 +11,7 @@
 #include "features/tiling/layouts.h"
 #include "features/tiling/tiling_events.h"
 #include "features/tiling/tiling_model.h"
+#include "features/tiling/tiling_order.h"
 #include "features/tiling/tiling_rules.h"
 #include "features/tiling/window_placer.h"
 
@@ -81,7 +82,7 @@ class TilingEngine {
   // so the window applies it a moment later.
   static constexpr int kVerifyMs = 150;
 
-  TilingEngine(WindowPlacer& placer, Scheduler& scheduler);
+  TilingEngine(WindowPlacer& placer, Scheduler& scheduler, TilingOrderStore* orderStore = nullptr);
   ~TilingEngine();
   TilingEngine(const TilingEngine&) = delete;
   TilingEngine& operator=(const TilingEngine&) = delete;
@@ -166,6 +167,9 @@ class TilingEngine {
   void refreshDesktop();
   void requestRetile(const WorkspaceKey& key);
   void flushRetiles();
+  void finishInitialScan();
+  void restoreSavedWorkspace(const SavedWorkspace& workspace);
+  void saveOrder();
   void retile(const WorkspaceKey& key);
   void onCloaked(WindowId hwnd);
   void onMoveSizeStart(WindowId hwnd);
@@ -190,6 +194,11 @@ class TilingEngine {
 
   WindowPlacer& placer_;
   Scheduler& scheduler_;
+  TilingOrderStore* orderStore_ = nullptr;
+  SavedOrder savedOrder_;
+  std::set<WindowId> initialPending_;
+  std::set<WindowId> temporarilyMissing_;
+  bool orderSaveScheduled_ = false;
   TilingSettings settings_;
   TilingModel model_;
   bool running_ = false;
