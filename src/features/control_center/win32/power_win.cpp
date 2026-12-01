@@ -140,14 +140,20 @@ bool powerModeSupported() {
 }
 
 std::optional<PowerMode> activePowerMode() {
-  if (const auto getter = modeExport<ModeGetFn>("PowerGetUserConfiguredACPowerMode")) {
+  SYSTEM_POWER_STATUS status{};
+  const bool onBattery = GetSystemPowerStatus(&status) && status.ACLineStatus == 0;
+  const char* getterName =
+      onBattery ? "PowerGetUserConfiguredDCPowerMode" : "PowerGetUserConfiguredACPowerMode";
+  if (const auto getter = modeExport<ModeGetFn>(getterName)) {
     GUID guid{};
     if (getter(&guid) == 0) return modeFor(toQUuid(guid));
   }
   wchar_t buffer[128] = {};
   DWORD size = sizeof(buffer);
-  if (RegGetValueW(HKEY_LOCAL_MACHINE, kPowerSchemesKey, L"ActiveOverlayAcPowerScheme",
-                   RRF_RT_REG_SZ, nullptr, buffer, &size) != ERROR_SUCCESS) {
+  const wchar_t* registryName =
+      onBattery ? L"ActiveOverlayDcPowerScheme" : L"ActiveOverlayAcPowerScheme";
+  if (RegGetValueW(HKEY_LOCAL_MACHINE, kPowerSchemesKey, registryName, RRF_RT_REG_SZ, nullptr,
+                   buffer, &size) != ERROR_SUCCESS) {
     return std::nullopt;
   }
   const QUuid guid = QUuid::fromString(QString::fromWCharArray(buffer).trimmed());
