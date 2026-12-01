@@ -23,7 +23,7 @@ import QtQuick
 QtObject {
     id: root
 
-    final property QtObject service: null
+    final property var service: null
     final property var row: ({})
     final property QtObject adapter: null
 

@@ -107,17 +107,7 @@ Item {
             objectName: "tooltipWindow"
             flags: Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
             color: "transparent"
-            screen: {
-                if (!root.target || !root.bar)
-                    return null;
-                const name = root.target.Screen.name;
-                const list = Qt.application.screens;
-                for (let i = 0; i < list.length; ++i) {
-                    if (list[i].name === name)
-                        return list[i];
-                }
-                return null;
-            }
+            screen: root.bar ? root.bar.screen : null
             width: box.implicitWidth
             height: box.implicitHeight
             visible: false

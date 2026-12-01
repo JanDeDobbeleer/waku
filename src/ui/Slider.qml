@@ -13,7 +13,6 @@ Item {
     property real from: 0
     property real to: 100
     property real value: 0
-    property bool enabled: true
 
     signal moved(real value)
 

@@ -16,7 +16,7 @@ import waku.services as S
 UPowerBase {
     id: root
 
-    final property QtObject backend: batterySource
+    final property var backend: batterySource
 
     final readonly property UPowerDevice displayDevice: UPowerDevice {
         id: displayDev

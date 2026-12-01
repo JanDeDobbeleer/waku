@@ -85,10 +85,11 @@ QtObject {
     final readonly property Instantiator watchers: Instantiator {
         model: root.windows.length
         delegate: Item {
+            id: watcher
             final required property int index
             final readonly property QtObject nativeWindow: root.nativeOf(root.windows[index])
             Connections {
-                target: nativeWindow
+                target: watcher.nativeWindow
                 ignoreUnknownSignals: true
                 function onActiveChanged() {
                     root.check();

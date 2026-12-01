@@ -17,7 +17,7 @@ import waku
 PopupWindow {
     id: root
 
-    property string title: ""
+    title: ""
     property string buttonText: ""
     property bool buttonChecked: false
     property bool busy: false

@@ -488,6 +488,7 @@ TEST(TooltipTest, AppearsAfterTheDelayOfHoveringAndGoesWhenThePointerLeaves) {
   QQuickWindow* tip = waitForTooltipWindow();
   ASSERT_NE(tip, nullptr);
   ASSERT_TRUE(QTest::qWaitFor([&] { return tip->isVisible(); }, 2000));
+  EXPECT_EQ(tip->screen(), h.window()->screen());
 
   QTest::mouseMove(h.window(), QPoint(h.window()->width() - 10, 30));
   EXPECT_TRUE(QTest::qWaitFor([&] { return !tip->isVisible(); }, 2000));

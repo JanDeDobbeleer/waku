@@ -36,7 +36,7 @@ class Systray : public QObject {
   QML_EXTENDED(waku::kernel::SealedSingleton)
   Q_PROPERTY(bool available READ available NOTIFY availableChanged FINAL)
   Q_PROPERTY(QString unavailableReason READ unavailableReason NOTIFY availableChanged FINAL)
-  Q_PROPERTY(QObject* icons READ icons CONSTANT FINAL)
+  Q_PROPERTY(waku::tray::TrayIconModel* icons READ icons CONSTANT FINAL)
 
  public:
   // Real: the window host; unavailable on the offscreen platform.

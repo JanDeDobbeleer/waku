@@ -15,7 +15,7 @@ import waku.services as S
 QtObject {
     id: root
 
-    final property QtObject backend: S.ControlCenter
+    final property var backend: S.ControlCenter
 
     final property int profile: PowerProfile.Balanced
     final readonly property bool hasPerformanceProfile: idFor(PowerProfile.Performance) !== ""

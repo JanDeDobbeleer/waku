@@ -16,7 +16,7 @@ import waku.services as S
 QtObject {
     id: root
 
-    final property QtObject service: S.Bluetooth
+    final property var service: S.Bluetooth
 
     final readonly property BluetoothAdapter defaultAdapter: service && service.available ? adapter : null
     final readonly property W.ScriptModel adapters: W.ScriptModel {
