@@ -83,8 +83,9 @@ for the maximized state to clear before placing them. Restoration is requested o
 completion checks; a hung window cannot block the bar or cause an endless retry. Windows on another
 virtual desktop wait until that desktop is shown. Minimized windows and ignore or float rules
 remain untouched. A window that opens maximized (an app that restores its last state, such as
-Windows Settings) is restored the same way at its first look, so it takes a slot and the panels stay
-visible. A maximized window is also restored into tiling when it returns from minimization.
+Windows Settings) is restored the same way once it is ready, including after uncloaking or title
+retries, so it takes a slot and the panels stay visible. A maximized window is also restored into
+tiling when it returns from minimization.
 Later maximization stays under the user's control until the next load or reload,
 or an explicit `tile toggle`: on a maximized window, that command requests the same bounded
 restoration before tiling instead of floating it. The host auto-hides docked panels during
