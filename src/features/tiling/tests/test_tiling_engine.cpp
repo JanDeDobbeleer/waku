@@ -383,6 +383,33 @@ TEST(TilingEngine, DelayedStartupEvaluationKeepsSavedOrder) {
   }
 }
 
+TEST(TilingEngine, AnEventDuringTheStartupQueryDoesNotBlockPlacement) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  TilingEngine engine(placer, scheduler, &store);
+  placer.add(1);
+  bool sent = false;
+  placer.onQuery = [&](WindowId hwnd) {
+    if (sent) return;
+    sent = true;
+    engine.handle({EventKind::NameChange, hwnd});
+  };
+  engine.start();
+  scheduler.runAll();
+  EXPECT_TRUE(sent);
+  EXPECT_EQ(placer.slotsOf(1).size(), 1u);
+  EXPECT_EQ(store.load().size(), 1u);
+
+  placer.add(2);
+  engine.handle({EventKind::Show, 2});
+  scheduler.runAll();
+  EXPECT_EQ(placer.slotsOf(2).size(), 1u);
+  EXPECT_EQ(engine.model().managedCount(), 2);
+}
+
 TEST(TilingEngine, RestartReclaimsMaximizationButRetilesLeaveItAlone) {
   Rig rig;
   rig.placer.add(1);

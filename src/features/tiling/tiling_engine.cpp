@@ -399,8 +399,10 @@ void TilingEngine::scheduleEvaluate(WindowId hwnd, int ms, int attempt, bool for
                                     bool initialScan) {
   if (!pending_.insert(hwnd).second) return;
   defer(ms, [this, hwnd, attempt, force, initialScan] {
-    evaluate(hwnd, attempt, force, initialScan);
-    if (initialScan && initialPending_.count(hwnd) && !pending_.count(hwnd)) {
+    // A native query can pump events and queue a replacement evaluation. That evaluation
+    // must finish the startup scan too, even when it came from an ordinary window event.
+    evaluate(hwnd, attempt, force, initialScan || initialPending_.count(hwnd) != 0);
+    if (initialPending_.count(hwnd) && !pending_.count(hwnd)) {
       initialPending_.erase(hwnd);
       if (initialPending_.empty()) finishInitialScan();
     }
