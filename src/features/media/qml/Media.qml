@@ -63,14 +63,14 @@ Pill {
         spacing: 0
 
         Row {
-            id: top
+            id: artworkRow
 
             readonly property bool hasArt: S.Media.thumbnailUrl !== ""
 
             width: 376
 
             Image {
-                visible: top.hasArt
+                visible: artworkRow.hasArt
                 width: 100
                 height: 100
                 source: S.Media.thumbnailUrl
@@ -79,7 +79,7 @@ Pill {
             }
 
             Column {
-                width: top.width - (top.hasArt ? 100 : 0)
+                width: artworkRow.width - (artworkRow.hasArt ? 100 : 0)
 
                 Text {
                     width: parent.width
@@ -200,7 +200,7 @@ Pill {
         }
 
         Item {
-            width: top.width
+            width: artworkRow.width
             height: 20 + 12
 
             Text {
@@ -225,7 +225,7 @@ Pill {
 
         Slider {
             objectName: "seekSlider"
-            width: top.width
+            width: artworkRow.width
             implicitHeight: 14
             grooveHeight: 2
             handleSize: 10

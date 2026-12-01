@@ -12,7 +12,7 @@ import QtQuick
 QtObject {
     id: root
 
-    final property QtObject source: null
+    final property var source: null
     final property string kind: "stream"
 
     final readonly property bool isSink: kind === "sink"

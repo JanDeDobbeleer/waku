@@ -5,9 +5,9 @@ import QtQuick
 Item {
     id: chrome
 
-    required property QtObject shellWindow
+    required property QsWindow shellWindow
 
-    readonly property QtObject host: shellWindow.host
+    readonly property var host: shellWindow.host
 
     anchors.fill: parent
     z: -1000000

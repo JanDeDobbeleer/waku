@@ -19,7 +19,7 @@ PopupWindow {
     id: root
 
     property string boldTitle: ""
-    property string title: ""
+    title: ""
     property var history: []
     property var stats: []
     property color graphColor: Theme.accent

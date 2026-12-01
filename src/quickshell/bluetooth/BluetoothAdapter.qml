@@ -16,7 +16,7 @@ import waku as W
 QtObject {
     id: root
 
-    final property QtObject service: null
+    final property var service: null
 
     final readonly property int state: enabled ? BluetoothAdapterState.Enabled : BluetoothAdapterState.Disabled
     final property bool enabled: false

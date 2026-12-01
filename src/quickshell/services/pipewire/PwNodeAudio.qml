@@ -10,7 +10,7 @@ import QtQuick
 QtObject {
     id: root
 
-    final property QtObject source: null
+    final property var source: null
     final property real scale: 1
 
     // Per channel; waku has one volume per node, so every channel reports it.

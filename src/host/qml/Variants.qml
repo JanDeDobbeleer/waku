@@ -22,7 +22,7 @@ Instantiator {
     // The objects created, in model order.
     readonly property list<QtObject> instances: priv.instances
 
-    property QtObject priv: QtObject {
+    property var priv: QtObject {
         property list<QtObject> instances: []
     }
 

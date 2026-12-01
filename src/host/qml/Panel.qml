@@ -43,10 +43,7 @@ Variants {
     property bool enabled: true
     property Component content: null
 
-    model: {
-        ScreenList.screens;  // rebuild when the screens change
-        return panel.enabled ? ScreenList.match(panel.screens) : [];
-    }
+    model: panel.enabled && ScreenList.screens.length > 0 ? ScreenList.match(panel.screens) : []
 
     delegate: PanelWindow {
         required property ShellScreen modelData

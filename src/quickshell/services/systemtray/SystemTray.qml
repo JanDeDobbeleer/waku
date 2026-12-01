@@ -18,7 +18,7 @@ import waku.services as S
 QtObject {
     id: root
 
-    final property QtObject tray: S.Systray
+    final property var tray: S.Systray
     final property var trayModel: S.Systray.icons
 
     final property var itemList: []

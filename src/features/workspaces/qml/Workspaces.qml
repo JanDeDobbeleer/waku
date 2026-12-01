@@ -53,6 +53,7 @@ Strip {
         id: namesDelegate
 
         Rectangle {
+            id: workspaceRow
             required property var modelData
 
             visible: !root.hideEmpty || modelData.active || modelData.hasWindows
@@ -74,11 +75,11 @@ Strip {
                 color: Theme.text
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.smallFontSize
-                text: modelData.label
+                text: workspaceRow.modelData.label
             }
 
             TapHandler {
-                onTapped: S.Workspaces.focus(root.handle, modelData.id)
+                onTapped: S.Workspaces.focus(root.handle, workspaceRow.modelData.id)
             }
         }
     }
