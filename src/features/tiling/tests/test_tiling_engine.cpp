@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <gtest/gtest.h>
 
+#include <QTemporaryDir>
 #include <QVariantMap>
 #include <type_traits>
 
@@ -152,7 +153,6 @@ TEST(TilingEngine, ExistingWindowsAreTiledAtStart) {
 TEST(TilingEngine, MaximizedWindowsAreRestoredAndTiledAtStart) {
   Rig rig;
   rig.placer.add(1).zoomed = true;
-  rig.placer.windows[1].fullscreen = true;
   rig.placer.add(2);
   rig.engine.start();
   rig.settle();
@@ -161,6 +161,226 @@ TEST(TilingEngine, MaximizedWindowsAreRestoredAndTiledAtStart) {
   EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 2));
   EXPECT_EQ(rig.placer.lastSlot(2), rig.slot(1, 2));
   EXPECT_TRUE(rig.placer.activated.empty());
+}
+
+TEST(TilingEngine, FullscreenWindowsAreNotRestoredAtStart) {
+  Rig rig;
+  auto& window = rig.placer.add(1);
+  window.zoomed = true;
+  window.fullscreen = true;
+  rig.engine.start();
+  rig.settle();
+  EXPECT_TRUE(rig.placer.restored.empty());
+  EXPECT_TRUE(rig.placer.placements.empty());
+}
+
+TEST(TilingEngine, RestartRestoresSlotOrderAndStacks) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  placer.add(1);
+  placer.add(2);
+  placer.add(3);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    placer.front = 2;
+    ASSERT_TRUE(engine.promote().ok);
+    scheduler.runAll();
+    ASSERT_TRUE(engine.stackDirection(Direction::Right).ok);
+    scheduler.runAll();
+    engine.stop();
+  }
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    const WorkspaceKey key{kMonitorA, placer.desktop};
+    EXPECT_EQ(engine.model().stack(key), (std::vector<WindowId>{2, 3}));
+    EXPECT_EQ(engine.model().stackOf(2), (std::vector<WindowId>{1, 2}));
+    EXPECT_TRUE(engine.model().isTop(2));
+  }
+}
+
+TEST(TilingEngine, RestartDoesNotReuseAStaleWindowIdentity) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  placer.add(1);
+  placer.add(2);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    placer.front = 2;
+    ASSERT_TRUE(engine.promote().ok);
+    scheduler.runAll();
+    engine.stop();
+  }
+  placer.windows[2].processStart++;
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    EXPECT_EQ(engine.model().stack({kMonitorA, placer.desktop}), (std::vector<WindowId>{1, 2}));
+  }
+}
+
+TEST(TilingEngine, PreviouslyFloatedWindowIsTiledOnRestart) {
+  Rig rig;
+  rig.placer.add(1);
+  rig.engine.start();
+  rig.settle();
+  rig.placer.front = 1;
+  ASSERT_EQ(rig.engine.setForegroundFloating(true), FloatOutcome::Floated);
+  rig.engine.stop();
+  rig.engine.start();
+  rig.settle();
+  EXPECT_TRUE(rig.engine.model().contains(1));
+}
+
+TEST(TilingEngine, RestartPreservesMinimizedWindowOrderWhenItReturns) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  for (WindowId hwnd : {1, 2, 3}) placer.add(hwnd);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    placer.front = 2;
+    ASSERT_TRUE(engine.promote().ok);
+    scheduler.runAll();
+    placer.windows[1].iconic = true;
+    engine.handle({EventKind::MinimizeStart, 1});
+    scheduler.runAll();
+    engine.stop();
+  }
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    const WorkspaceKey key{kMonitorA, placer.desktop};
+    EXPECT_EQ(engine.model().stack(key), (std::vector<WindowId>{2, 3}));
+    placer.windows[1].iconic = false;
+    engine.handle({EventKind::MinimizeEnd, 1});
+    scheduler.runAll();
+    EXPECT_EQ(engine.model().stack(key), (std::vector<WindowId>{2, 1, 3}));
+  }
+}
+
+TEST(TilingEngine, RestartRestoresOrderOnAnInactiveDesktop) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  placer.add(1);
+  placer.add(2);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    placer.front = 2;
+    ASSERT_TRUE(engine.promote().ok);
+    scheduler.runAll();
+    engine.stop();
+  }
+  placer.desktop = QStringLiteral("{D2}");
+  placer.windows[1].cloaked = true;
+  placer.windows[2].cloaked = true;
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    const WorkspaceKey key{kMonitorA, QStringLiteral("{D1}")};
+    EXPECT_EQ(engine.model().stack(key), (std::vector<WindowId>{2, 1}));
+    EXPECT_TRUE(placer.cloakedPlacements.empty());
+  }
+}
+
+TEST(TilingEngine, AReshownManuallyFloatedWindowIsTiled) {
+  Rig rig;
+  rig.placer.add(1);
+  rig.engine.start();
+  rig.settle();
+  rig.placer.front = 1;
+  ASSERT_EQ(rig.engine.setForegroundFloating(true), FloatOutcome::Floated);
+  rig.send(EventKind::Show, 1);
+  rig.settle();
+  EXPECT_TRUE(rig.engine.model().contains(1));
+}
+
+TEST(TilingEngine, AReshownWindowStillHonoursItsFloatRule) {
+  Rig rig;
+  TilingSettings settings = rig.engine.settings();
+  settings.rules = parseRules({QVariantMap{{QStringLiteral("process"), QStringLiteral("app.exe")},
+                                           {QStringLiteral("action"), QStringLiteral("float")}}})
+                       .rules;
+  rig.engine.setSettings(settings);
+  rig.placer.add(1);
+  rig.engine.start();
+  rig.settle();
+  ASSERT_TRUE(rig.engine.model().isFloating(1));
+  rig.send(EventKind::Show, 1);
+  rig.settle();
+  EXPECT_TRUE(rig.engine.model().isFloating(1));
+  EXPECT_FALSE(rig.engine.model().contains(1));
+}
+
+TEST(TilingEngine, ARestoredMaximizedWindowStartsTiled) {
+  Rig rig;
+  auto& window = rig.placer.add(1);
+  window.iconic = true;
+  window.zoomed = true;
+  rig.engine.start();
+  rig.settle();
+  EXPECT_TRUE(rig.placer.restored.empty());
+  window.iconic = false;
+  rig.send(EventKind::MinimizeEnd, 1);
+  rig.settle();
+  EXPECT_FALSE(window.zoomed);
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
+  EXPECT_TRUE(rig.engine.model().contains(1));
+}
+
+TEST(TilingEngine, DelayedStartupEvaluationKeepsSavedOrder) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  placer.add(1);
+  placer.add(2);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    engine.start();
+    scheduler.runAll();
+    placer.front = 2;
+    ASSERT_TRUE(engine.promote().ok);
+    scheduler.runAll();
+    engine.stop();
+  }
+  placer.windows[2].title.clear();
+  placer.windows[1].rect = QRect(40, 40, 500, 300);
+  {
+    TilingEngine engine(placer, scheduler, &store);
+    const size_t count = placer.placements.size();
+    engine.start();
+    scheduler.advance(0);
+    EXPECT_EQ(placer.placements.size(), count);
+    placer.windows[2].title = QStringLiteral("ready");
+    scheduler.runAll();
+    EXPECT_EQ(engine.model().stack({kMonitorA, placer.desktop}), (std::vector<WindowId>{2, 1}));
+    EXPECT_GT(placer.placements.size(), count);
+  }
 }
 
 TEST(TilingEngine, RestartReclaimsMaximizationButRetilesLeaveItAlone) {
@@ -404,7 +624,7 @@ TEST(TilingEngine, AWindowThatOpensMaximizedIsRestoredAndTiled) {
   EXPECT_EQ(rig.placer.lastSlot(1), rig.slot(0, 1));
 }
 
-TEST(TilingEngine, AShowOfAWindowTheUserMaximizedLooksAgainOnceRestored) {
+TEST(TilingEngine, AMinimizedMaximizedWindowReturnsToTiling) {
   Rig rig;
   rig.engine.start();
   rig.placer.add(1);
@@ -416,11 +636,7 @@ TEST(TilingEngine, AShowOfAWindowTheUserMaximizedLooksAgainOnceRestored) {
   rig.placer.windows[1].zoomed = true;
   rig.send(EventKind::MinimizeEnd, 1);
   rig.settle();
-  EXPECT_TRUE(rig.placer.restored.empty());
-  EXPECT_FALSE(rig.engine.model().contains(1));
-  rig.placer.windows[1].zoomed = false;
-  rig.send(EventKind::Show, 1);
-  rig.settle();
+  EXPECT_EQ(rig.placer.restored, (std::vector<WindowId>{1}));
   EXPECT_TRUE(rig.engine.model().contains(1));
 }
 

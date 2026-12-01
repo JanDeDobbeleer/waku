@@ -2,6 +2,7 @@
 
 #include "features/tiling/tiling_model.h"
 
+using waku::tiling::Slot;
 using waku::tiling::TilingModel;
 using waku::tiling::WindowId;
 using waku::tiling::WorkspaceKey;
@@ -165,4 +166,15 @@ TEST(TilingModel, TheHeightWeightAndMonocleFollowTheTop) {
   EXPECT_DOUBLE_EQ(model.view(kA).weights.at(2), 2.0);
   EXPECT_TRUE(model.raiseInStack(1));
   EXPECT_EQ(model.view(kA).monocle, 1u);
+}
+
+TEST(TilingModel, RestoringAStackMovesItsWeightToTheRestoredTop) {
+  TilingModel model;
+  model.add(kA, 1);
+  model.add(kA, 2);
+  model.edit(kA).weights[1] = 2.0;
+  model.restoreSlots(kA, {Slot{{1, 2}, 1}});
+  EXPECT_EQ(model.stack(kA), (std::vector<WindowId>{2}));
+  EXPECT_DOUBLE_EQ(model.view(kA).weights.at(2), 2.0);
+  EXPECT_EQ(model.view(kA).weights.count(1), 0u);
 }

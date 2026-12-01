@@ -15,6 +15,8 @@ waku_feature(
     tiling_events.h
     tiling_model.h
     tiling_model.cpp
+    tiling_order.h
+    tiling_order.cpp
     tiling_rules.h
     tiling_rules.cpp
     window_placer.h

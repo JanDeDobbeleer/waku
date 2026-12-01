@@ -45,7 +45,7 @@ struct Slot {
 
 // What the tiler remembers: per workspace an ordered list of slots (the first is the main one;
 // each holds one window or a stack of windows), a layout name that overrides the default, and one
-// set of floating windows (never placed). In memory only. GUI thread only.
+// set of floating windows (never placed). GUI thread only.
 //
 // "The stack" below is the list of slots, in order, as their top windows: the layout counts slots,
 // not windows. A window that is below the top of a stack is still managed.
@@ -111,6 +111,9 @@ class TilingModel {
   WindowId cycle(WindowId hwnd, int step);
   // Makes `hwnd` the top of its slot; false when it is not managed or is the top already.
   bool raiseInStack(WindowId hwnd);
+
+  // Restore saved slots for windows already managed in this workspace. Other windows follow.
+  void restoreSlots(const WorkspaceKey& key, const std::vector<Slot>& groups);
 
   void clear();
 

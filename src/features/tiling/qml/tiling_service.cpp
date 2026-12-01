@@ -1,6 +1,7 @@
 #include "features/tiling/qml/tiling_service.h"
 
 #include <QDebug>
+#include <QDir>
 #include <QGuiApplication>
 #include <QJSEngine>
 #include <QQmlEngine>
@@ -8,12 +9,30 @@
 #include <algorithm>
 #include <exception>
 
+#include "control/control.h"
 #include "features/tiling/layouts.h"
 #include "features/tiling/tiling_rules.h"
+#include "kernel/qt/app_data.h"
 #include "kernel/qt/live_desktop.h"
 
 namespace waku::tiling {
 namespace {
+
+QString orderFile() {
+  const QStringList args = QCoreApplication::arguments();
+  QString option;
+  for (qsizetype i = 1; i < args.size(); ++i) {
+    if (args.at(i) == QLatin1String("--config-home") && i + 1 < args.size()) {
+      option = args.at(++i);
+    } else if (args.at(i).startsWith(QLatin1String("--config-home="))) {
+      option = args.at(i).mid(14);
+    }
+  }
+  const QString config = control::resolveConfigHome(option, QDir::homePath()).path;
+  return QDir(kernel::appDataDir())
+      .filePath(QStringLiteral("tiling_order_") + control::controlPipeName(config) +
+                QStringLiteral(".json"));
+}
 
 Tiling::Deps liveDeps() {
   Tiling::Deps deps;
@@ -21,6 +40,7 @@ Tiling::Deps liveDeps() {
   deps.placer = makeWin32WindowPlacer();
   deps.hooks = makeWin32TilingHooks();
   deps.scheduler = makeQtScheduler();
+  deps.orderStore = std::make_unique<TilingOrderStore>(orderFile());
   deps.selfElevated = processIsElevated();
   return deps;
 }
@@ -42,9 +62,11 @@ void Tiling::init(Deps deps) {
   placer_ = std::move(deps.placer);
   hooks_ = std::move(deps.hooks);
   scheduler_ = std::move(deps.scheduler);
+  orderStore_ = std::move(deps.orderStore);
   settings_.selfElevated = deps.selfElevated;
   watchScreens_ = deps.watchScreens;
-  if (placer_ && scheduler_) engine_ = std::make_unique<TilingEngine>(*placer_, *scheduler_);
+  if (placer_ && scheduler_)
+    engine_ = std::make_unique<TilingEngine>(*placer_, *scheduler_, orderStore_.get());
 
   screenTimer_.setSingleShot(true);
   screenTimer_.setInterval(deps.screenDebounceMs);

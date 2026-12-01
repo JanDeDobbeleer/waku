@@ -90,6 +90,8 @@ class FakeWindowPlacer final : public WindowPlacer {
                    const QString& title = QStringLiteral("window")) {
     WindowFacts facts;
     facts.hwnd = hwnd;
+    facts.processId = static_cast<std::uint32_t>(hwnd);
+    facts.processStart = 1;
     facts.visible = true;
     facts.thickFrame = true;
     facts.caption = true;
