@@ -99,6 +99,12 @@ TEST(NetworkStatusMapping, VpnNameComesThroughOnEveryKind) {
             QStringLiteral("Work VPN"));
 }
 
+TEST(NetworkStatusMapping, PreservesConnectivityLevel) {
+  ConnectivitySample s = sample("Home", 2, false);
+  s.info.connectivity = 2;
+  EXPECT_EQ(statusFromSample(s, std::nullopt).connectivity, 2);
+}
+
 TEST(NetworkStatusMapping, LookupFailureLeavesTheAddressEmpty) {
   ConnectivitySample s = sample("Home", 4, false);
   s.ipAddress.reset();
@@ -222,13 +228,14 @@ TEST(Network, ATransientScanFailureKeepsTheList) {
   EXPECT_TRUE(network.connectTo(QStringLiteral("Work")));  // still in the scan
 }
 
-TEST(Network, ConnectsOnlyToKnownScannedNetworks) {
+TEST(Network, ConnectsToScannedNetworksWithTheRequiredCredentials) {
   auto fake = std::make_shared<FakeSource>();
   Network network(fake, nullptr);
   network.refresh();
   emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success),
                                     {scanned(QStringLiteral("Work"), 60, true, true),
-                                     scanned(QStringLiteral("Cafe"), 90, true, false)});
+                                     scanned(QStringLiteral("Cafe"), 90, true, false),
+                                     scanned(QStringLiteral("Open"), 50, false, false)});
 
   EXPECT_FALSE(network.connectTo(QStringLiteral("Cafe")));     // needs a password
   EXPECT_FALSE(network.connectTo(QStringLiteral("Nowhere")));  // not in the scan
@@ -239,6 +246,126 @@ TEST(Network, ConnectsOnlyToKnownScannedNetworks) {
   EXPECT_EQ(fake->backend->connects[0].ssid, QStringLiteral("Work"));
   EXPECT_FALSE(fake->backend->connects[0].hidden);
   EXPECT_FALSE(network.connectTo(QStringLiteral("Work")));  // one connect at a time
+  emit fake->backend->connectFinished(static_cast<int>(WifiConnectStatus::Success),
+                                      QStringLiteral("Work"), {});
+  EXPECT_TRUE(network.connectTo(QStringLiteral("Cafe"), QStringLiteral("test-password")));
+  ASSERT_EQ(fake->backend->connects.size(), 2u);
+  EXPECT_EQ(fake->backend->connects[1].password, QStringLiteral("test-password"));
+  emit fake->backend->connectFinished(static_cast<int>(WifiConnectStatus::Success),
+                                      QStringLiteral("Cafe"), {});
+  EXPECT_TRUE(network.connectTo(QStringLiteral("Open")));
+  ASSERT_EQ(fake->backend->connects.size(), 3u);
+  EXPECT_TRUE(fake->backend->connects[2].password.isEmpty());
+}
+
+TEST(Network, ReportsConnectionFailuresForTheRequestedNetwork) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success),
+                                    {scanned(QStringLiteral("Cafe"), 90, true, false)});
+  QSignalSpy failures(&network, &Network::wifiConnectionFailed);
+  ASSERT_TRUE(network.connectTo(QStringLiteral("Cafe"), QStringLiteral("wrong")));
+  emit fake->backend->connectFinished(static_cast<int>(WifiConnectStatus::InvalidCredential),
+                                      QStringLiteral("Cafe"), {});
+  ASSERT_EQ(failures.size(), 1);
+  EXPECT_EQ(failures[0][0].toString(), QStringLiteral("Cafe"));
+  EXPECT_EQ(failures[0][1].toString(), QStringLiteral("invalidCredential"));
+  ASSERT_TRUE(network.connectTo(QStringLiteral("Cafe"), QStringLiteral("retry")));
+  emit fake->backend->connectFailed(QStringLiteral("backend failure"));
+  ASSERT_EQ(failures.size(), 2);
+  EXPECT_EQ(failures[1][0].toString(), QStringLiteral("Cafe"));
+  EXPECT_EQ(failures[1][1].toString(), QStringLiteral("failure"));
+}
+
+TEST(Network, QmlCanConnectWithAPassphrase) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success),
+                                    {scanned(QStringLiteral("Cafe"), 90, true, false)});
+  QQmlEngine engine;
+  engine.rootContext()->setContextProperty(QStringLiteral("net"), &network);
+  QQmlComponent component(&engine);
+  component.setData(R"(
+    import QtQml
+    QtObject {
+      property bool started: net.connectTo("Cafe", "test-password")
+    }
+  )",
+                    QUrl());
+  std::unique_ptr<QObject> object(component.create());
+  ASSERT_NE(object, nullptr) << component.errorString().toStdString();
+  EXPECT_TRUE(object->property("started").toBool());
+  ASSERT_EQ(fake->backend->connects.size(), 1u);
+  EXPECT_EQ(fake->backend->connects[0].password, QStringLiteral("test-password"));
+}
+
+TEST(Network, HiddenNetworkRequiresAnSsidAndUsesHiddenConnection) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  WifiNetwork hidden = scanned(QStringLiteral("<Hidden Network>"), 50, true, false);
+  hidden.hidden = true;
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success), {hidden});
+  EXPECT_TRUE(network.networks()[0].toMap().value("hidden").toBool());
+  EXPECT_FALSE(network.connectTo(hidden.ssid, QStringLiteral("password")));
+  EXPECT_FALSE(network.connectHidden(QString(), QStringLiteral("password")));
+  EXPECT_FALSE(network.connectHidden(QString(33, QChar('x')), QStringLiteral("password")));
+  EXPECT_FALSE(network.connectHidden(QStringLiteral("Private"), QString()));
+  ASSERT_TRUE(network.connectHidden(QStringLiteral("Private"), QStringLiteral("password")));
+  ASSERT_EQ(fake->backend->connects.size(), 1u);
+  EXPECT_TRUE(fake->backend->connects[0].hidden);
+  EXPECT_EQ(fake->backend->connects[0].ssid, QStringLiteral("Private"));
+  QSignalSpy finished(&network, &Network::wifiConnectionSucceeded);
+  emit fake->backend->connectFinished(static_cast<int>(WifiConnectStatus::Success),
+                                      QStringLiteral("Private"), hidden);
+  ASSERT_EQ(finished.size(), 1);
+  EXPECT_EQ(finished[0][0].toString(), hidden.ssid);
+}
+
+TEST(Network, WifiOperationsReportResultsAndUseTheSavedProfileName) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  WifiNetwork home = scanned(QStringLiteral("Home"), 50, true, true, true);
+  home.profileName = QStringLiteral("Renamed profile");
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success), {home});
+  QSignalSpy finished(&network, &Network::wifiOperationFinished);
+  ASSERT_TRUE(network.disconnectWifi(home.ssid));
+  EXPECT_EQ(fake->backend->disconnectedSsid, home.ssid);
+  EXPECT_FALSE(network.forgetWifi(home.ssid));
+  emit fake->backend->operationFinished(QStringLiteral("disconnect"), home.ssid, false);
+  ASSERT_EQ(finished.size(), 1);
+  EXPECT_FALSE(finished[0][2].toBool());
+  ASSERT_TRUE(network.forgetWifi(home.ssid));
+  EXPECT_EQ(fake->backend->forgottenProfile, home.profileName);
+  emit fake->backend->operationFinished(QStringLiteral("forget"), home.ssid, true);
+  ASSERT_EQ(finished.size(), 2);
+  EXPECT_TRUE(finished[1][2].toBool());
+  EXPECT_EQ(fake->backend->scans, 2);
+}
+
+TEST(Network, NewEnterpriseNetworksRequireWindowsSettings) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  WifiNetwork enterprise = scanned(QStringLiteral("Work"), 50, true, false);
+  enterprise.enterprise = true;
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success), {enterprise});
+  EXPECT_TRUE(network.networks()[0].toMap().value("enterprise").toBool());
+  EXPECT_FALSE(network.connectTo(enterprise.ssid, QStringLiteral("password")));
+}
+
+TEST(Network, EnhancedOpenNetworkDoesNotNeedAPassphrase) {
+  auto fake = std::make_shared<FakeSource>();
+  Network network(fake, nullptr);
+  network.refresh();
+  WifiNetwork owe = scanned(QStringLiteral("Cafe"), 50, true, false);
+  owe.owe = true;
+  emit fake->backend->scanCompleted(static_cast<int>(WifiScanStatus::Success), {owe});
+  EXPECT_TRUE(network.networks()[0].toMap().value("owe").toBool());
+  EXPECT_TRUE(network.connectTo(owe.ssid));
 }
 
 TEST(Network, AFinishedConnectScansAndPollsAgain) {

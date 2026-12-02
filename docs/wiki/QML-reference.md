@@ -19,6 +19,18 @@ Widget and service names can overlap. Use `import waku.services as S` and refer 
 `healthPercentage` when `healthSupported` is true. Values are zero when unavailable. The same
 readings are available on `Quickshell.Services.UPower.UPower.displayDevice`.
 
+`S.Network.refresh()` scans for Wi-Fi networks. `connectTo(ssid)` connects to a saved or open
+network; `connectTo(ssid, password)` supplies a passphrase for a secured network. Both return
+whether a connection was started. `wifiConnectionFailed(ssid, reason)` reports asynchronous
+failures: `invalidCredential`, `networkNotAvailable`, `timeout`, `accessRevoked`,
+`unsupportedAuthenticationProtocol` or `failure`.
+Scan entries include `hidden`, `enterprise` and `owe`; use `connectHidden(ssid, password)` for a hidden
+scan result and Windows Settings for new enterprise networks. `disconnectWifi(ssid)` and
+`forgetWifi(ssid)` report completion through `wifiOperationFinished(operation, ssid, success)`.
+`connectivity` is Windows' connectivity level (0 none, 1 local, 2 constrained, 3 internet), a
+hint rather than proof of a captive portal. `refreshConnectivity()` refreshes it without a scan.
+Windows may require location permission for Wi-Fi scanning and connection.
+
 `S.Battery.refreshHistory()` asynchronously reads the Windows battery report. When available,
 `batteryHistory` holds 24 hourly `columns` and the rolling-day `activeSeconds` and `usedPercent`.
 `activeSeconds` is Windows' active-state time, not necessarily screen-on time. Missing or estimated

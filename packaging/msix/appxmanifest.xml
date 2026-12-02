@@ -31,6 +31,7 @@
   <Capabilities>
     <rescap:Capability Name="runFullTrust" />
     <rescap:Capability Name="unvirtualizedResources" />
+    <DeviceCapability Name="wiFiControl" />
   </Capabilities>
   <Applications>
     <Application Id="Waku" Executable="waku.exe" EntryPoint="Windows.FullTrustApplication">

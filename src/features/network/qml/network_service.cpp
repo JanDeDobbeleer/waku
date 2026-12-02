@@ -2,6 +2,7 @@
 
 #include <QMetaMethod>
 #include <algorithm>
+#include <utility>
 
 #include "kernel/qt/live_desktop.h"
 
@@ -12,6 +13,7 @@ NetworkStatus statusFromSample(const ConnectivitySample& sample,
   const WifiInfo& info = sample.info;
   NetworkStatus status;
   status.vpnName = QString::fromStdString(info.vpnName);
+  status.connectivity = info.connectivity;
   if (sample.ipAddress) status.ipAddress = QString::fromStdString(*sample.ipAddress);
   if (info.ethernet) {
     status.kind = QStringLiteral("ethernet");
@@ -54,7 +56,10 @@ QVariantMap networkMap(const WifiNetwork& network) {
           {QStringLiteral("signal"), network.quality},
           {QStringLiteral("secured"), (network.state & kWifiSecured) != 0},
           {QStringLiteral("connected"), (network.state & kWifiConnected) != 0},
-          {QStringLiteral("known"), network.profileExists}};
+          {QStringLiteral("known"), network.profileExists},
+          {QStringLiteral("hidden"), network.hidden},
+          {QStringLiteral("enterprise"), network.enterprise},
+          {QStringLiteral("owe"), network.owe}};
 }
 
 }  // namespace
@@ -329,16 +334,63 @@ WifiBackend* Network::backend() {
     backend_ = source_->createWifiBackend();
     if (backend_) {
       connect(backend_.get(), &WifiBackend::scanCompleted, this, &Network::onScanCompleted);
-      connect(backend_.get(), &WifiBackend::connectFinished, this, [this] {
+      connect(backend_.get(), &WifiBackend::connectFinished, this, [this](int status) {
         connecting_ = false;
+        const QString ssid = std::exchange(connectingSsid_, QString());
+        QString reason;
+        switch (static_cast<WifiConnectStatus>(status)) {
+          case WifiConnectStatus::Success:
+            break;
+          case WifiConnectStatus::InvalidCredential:
+            reason = QStringLiteral("invalidCredential");
+            break;
+          case WifiConnectStatus::NetworkNotAvailable:
+            reason = QStringLiteral("networkNotAvailable");
+            break;
+          case WifiConnectStatus::Timeout:
+            reason = QStringLiteral("timeout");
+            break;
+          case WifiConnectStatus::AccessRevoked:
+            reason = QStringLiteral("accessRevoked");
+            break;
+          case WifiConnectStatus::UnsupportedAuthenticationProtocol:
+            reason = QStringLiteral("unsupportedAuthenticationProtocol");
+            break;
+          default:
+            reason = QStringLiteral("failure");
+            break;
+        }
+        if (!reason.isEmpty())
+          emit wifiConnectionFailed(ssid, reason);
+        else
+          emit wifiConnectionSucceeded(ssid);
         refresh();
         sample();
       });
-      connect(backend_.get(), &WifiBackend::connectFailed, this, [this] { connecting_ = false; });
+      connect(backend_.get(), &WifiBackend::connectFailed, this, [this] {
+        connecting_ = false;
+        emit wifiConnectionFailed(std::exchange(connectingSsid_, QString()),
+                                  QStringLiteral("failure"));
+      });
+      connect(backend_.get(), &WifiBackend::operationFinished, this,
+              [this](const QString& operation, const QString& ssid, bool success) {
+                wifiOperationPending_ = false;
+                emit wifiOperationFinished(operation, ssid, success);
+                if (success) {
+                  refresh();
+                  sample();
+                }
+              });
+      connect(backend_.get(), &WifiBackend::disconnected, this, [this] {
+        refresh();
+        sample();
+      });
     }
   }
   return backend_.get();
 }
+
+void Network::refreshConnectivity() { sample(); }
 
 void Network::refresh() {
   WifiBackend* wifi = backend();
@@ -383,15 +435,59 @@ void Network::onScanCompleted(int status, const QVector<WifiNetwork>& networks) 
   emit networksChanged();
 }
 
-bool Network::connectTo(const QString& ssid) {
-  if (connecting_) return false;
+bool Network::connectTo(const QString& ssid) { return connectTo(ssid, QString()); }
+
+bool Network::connectTo(const QString& ssid, const QString& password) {
+  if (connecting_ || wifiOperationPending_) return false;
   const auto it =
       std::find_if(scanned_.begin(), scanned_.end(), [&](const auto& n) { return n.ssid == ssid; });
-  if (it == scanned_.end() || !it->profileExists) return false;
+  if (it == scanned_.end() || it->hidden || (it->enterprise && !it->profileExists) ||
+      (!it->profileExists && (it->state & kWifiSecured) && !it->owe && password.isEmpty()))
+    return false;
   WifiBackend* wifi = backend();
   if (!wifi) return false;
   connecting_ = true;
-  wifi->connectTo(*it, ssid, QString(), false);
+  connectingSsid_ = ssid;
+  wifi->connectTo(*it, ssid, password, false);
+  return true;
+}
+
+bool Network::connectHidden(const QString& ssid, const QString& password) {
+  if (connecting_ || wifiOperationPending_ || ssid.isEmpty() || ssid.toUtf8().size() > 32)
+    return false;
+  const auto it =
+      std::find_if(scanned_.begin(), scanned_.end(), [](const auto& n) { return n.hidden; });
+  if (it == scanned_.end() || it->enterprise ||
+      ((it->state & kWifiSecured) && !it->owe && password.isEmpty()))
+    return false;
+  WifiBackend* wifi = backend();
+  if (!wifi) return false;
+  connecting_ = true;
+  connectingSsid_ = it->ssid;
+  wifi->connectTo(*it, ssid, password, true);
+  return true;
+}
+
+bool Network::disconnectWifi(const QString& ssid) {
+  if (connecting_ || wifiOperationPending_) return false;
+  const auto it = std::find_if(scanned_.begin(), scanned_.end(), [&](const auto& n) {
+    return n.ssid == ssid && (n.state & kWifiConnected);
+  });
+  WifiBackend* wifi = it == scanned_.end() ? nullptr : backend();
+  if (!wifi) return false;
+  wifiOperationPending_ = true;
+  wifi->disconnectCurrent(ssid);
+  return true;
+}
+
+bool Network::forgetWifi(const QString& ssid) {
+  if (connecting_ || wifiOperationPending_) return false;
+  const auto it = std::find_if(scanned_.begin(), scanned_.end(),
+                               [&](const auto& n) { return n.ssid == ssid && n.profileExists; });
+  WifiBackend* wifi = it == scanned_.end() ? nullptr : backend();
+  if (!wifi || it->profileName.isEmpty()) return false;
+  wifiOperationPending_ = true;
+  wifi->forget(ssid, it->profileName);
   return true;
 }
 
