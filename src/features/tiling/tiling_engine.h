@@ -199,6 +199,7 @@ class TilingEngine {
   std::set<WindowId> initialPending_;
   std::set<WindowId> temporarilyMissing_;
   bool orderSaveScheduled_ = false;
+  bool savingOrder_ = false;
   TilingSettings settings_;
   TilingModel model_;
   bool running_ = false;
