@@ -276,6 +276,71 @@ TEST(TilingEngine, RestartPreservesMinimizedWindowOrderWhenItReturns) {
   }
 }
 
+TEST(TilingEngine, SavingOrderSurvivesAWindowDestroyedDuringAQuery) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  for (WindowId hwnd : {1, 2, 3}) placer.add(hwnd);
+  TilingEngine engine(placer, scheduler, &store);
+  engine.start();
+  scheduler.runAll();
+
+  bool destroyed = false;
+  placer.onQuery = [&](WindowId hwnd) {
+    if (hwnd != 1 || destroyed) return;
+    destroyed = true;
+    placer.windows.erase(3);
+    engine.handle({EventKind::Destroy, 3});
+  };
+  placer.windows[2].iconic = true;
+  engine.handle({EventKind::MinimizeStart, 2});
+  scheduler.runAll();
+  placer.onQuery = {};
+
+  EXPECT_TRUE(destroyed);
+  EXPECT_EQ(engine.model().stack({kMonitorA, placer.desktop}), (std::vector<WindowId>{1}));
+  const SavedOrder order = store.load();
+  ASSERT_EQ(order.size(), 1u);
+  ASSERT_EQ(order[0].groups.size(), 2u);
+  EXPECT_EQ(order[0].groups[0].top, 1u);
+  EXPECT_EQ(order[0].groups[1].top, 2u);
+}
+
+TEST(TilingEngine, SavingOrderDefersAReentrantSave) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  TilingOrderStore store(dir.filePath(QStringLiteral("order.json")));
+  FakeWindowPlacer placer;
+  FakeScheduler scheduler;
+  for (WindowId hwnd : {1, 2, 3}) placer.add(hwnd);
+  TilingEngine engine(placer, scheduler, &store);
+  engine.start();
+  scheduler.runAll();
+
+  bool minimized = false;
+  placer.onQuery = [&](WindowId hwnd) {
+    if (hwnd != 1 || minimized) return;
+    minimized = true;
+    placer.windows[3].iconic = true;
+    engine.handle({EventKind::MinimizeStart, 3});
+  };
+  placer.windows[2].iconic = true;
+  engine.handle({EventKind::MinimizeStart, 2});
+  scheduler.runAll();
+  placer.onQuery = {};
+
+  EXPECT_TRUE(minimized);
+  EXPECT_EQ(engine.model().stack({kMonitorA, placer.desktop}), (std::vector<WindowId>{1}));
+  const SavedOrder order = store.load();
+  ASSERT_EQ(order.size(), 1u);
+  ASSERT_EQ(order[0].groups.size(), 3u);
+  EXPECT_EQ(order[0].groups[0].top, 1u);
+  EXPECT_EQ(order[0].groups[1].top, 2u);
+  EXPECT_EQ(order[0].groups[2].top, 3u);
+}
+
 TEST(TilingEngine, RestartRestoresOrderOnAnInactiveDesktop) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

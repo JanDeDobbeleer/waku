@@ -1,6 +1,7 @@
 #include "features/tiling/tiling_engine.h"
 
 #include <QDebug>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <algorithm>
 #include <cstdlib>
@@ -580,13 +581,31 @@ void TilingEngine::restoreSavedWorkspace(const SavedWorkspace& workspace) {
 
 void TilingEngine::saveOrder() {
   if (!orderStore_ || !initialPending_.empty()) return;
-  SavedOrder order;
+  if (savingOrder_) {
+    if (!orderSaveScheduled_) {
+      orderSaveScheduled_ = true;
+      defer(0, [this] {
+        orderSaveScheduled_ = false;
+        if (running_) saveOrder();
+      });
+    }
+    return;
+  }
+  const QScopedValueRollback guard(savingOrder_, true);
+  // Window queries can dispatch nested events that change the model or saved order.
+  std::vector<std::pair<WorkspaceKey, std::vector<Slot>>> slotsByWorkspace;
   for (const WorkspaceKey& key : model_.keys()) {
+    slotsByWorkspace.emplace_back(key, model_.slotList(key));
+  }
+  const SavedOrder previousOrder = savedOrder_;
+  SavedOrder order;
+  for (const auto& [key, workspaceSlots] : slotsByWorkspace) {
     SavedWorkspace workspace;
     workspace.key = key;
-    for (const Slot& slot : model_.slotList(key)) {
+    for (const Slot& slot : workspaceSlots) {
+      if (slot.windows.empty()) continue;
       SavedSlot savedSlot;
-      savedSlot.top = slot.topWindow();
+      savedSlot.top = slot.top < slot.windows.size() ? slot.topWindow() : slot.windows.front();
       for (WindowId hwnd : slot.windows) {
         const auto facts = placer_.query(hwnd);
         if (!facts || !facts->processId || !facts->processStart || facts->className.isEmpty())
@@ -598,7 +617,7 @@ void TilingEngine::saveOrder() {
     }
     if (!workspace.groups.empty()) order.push_back(std::move(workspace));
   }
-  for (const SavedWorkspace& previous : savedOrder_) {
+  for (const SavedWorkspace& previous : previousOrder) {
     auto workspace = std::find_if(order.begin(), order.end(), [&](const SavedWorkspace& item) {
       return item.key == previous.key;
     });
