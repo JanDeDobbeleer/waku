@@ -21,6 +21,7 @@ ConnectionSnapshot snapshotOf(const wnc::ConnectionProfile& profile) {
   ConnectionSnapshot snapshot;
   snapshot.name = winrt::to_string(profile.ProfileName());
   snapshot.isWlan = profile.IsWlanConnectionProfile();
+  snapshot.connectivity = static_cast<int>(profile.GetNetworkConnectivityLevel());
   if (const auto adapter = profile.NetworkAdapter())
     snapshot.ianaType = adapter.IanaInterfaceType();
   if (snapshot.isWlan) {
@@ -55,6 +56,18 @@ WifiInfo classifyConnections(const std::vector<ConnectionSnapshot>& online,
   info.exactQuality = -1;
   info.ethernet = ethernet;
   info.vpnName = vpnProfile ? vpnProfile->name : std::string();
+  if (internet) {
+    info.connectivity = internet->connectivity;
+  } else {
+    for (const auto& profile : online)
+      info.connectivity = std::max(info.connectivity, profile.connectivity);
+    if (wlan == online.end()) {
+      const auto wired = std::find_if(online.begin(), online.end(), [](const auto& p) {
+        return !p.isVpn() && !p.isWlan && p.ianaType == 6;
+      });
+      info.ethernet = wired != online.end();
+    }
+  }
   return info;
 }
 
@@ -63,7 +76,7 @@ std::optional<WifiInfo> queryConnectionInfo() {
     waku::kernel::ensureWinrtApartment();
     std::vector<ConnectionSnapshot> online;
     for (const auto& profile : wnc::NetworkInformation::GetConnectionProfiles()) {
-      if (profile.GetNetworkConnectivityLevel() == wnc::NetworkConnectivityLevel::InternetAccess)
+      if (profile.GetNetworkConnectivityLevel() != wnc::NetworkConnectivityLevel::None)
         online.push_back(snapshotOf(profile));
     }
     // Windows returns null while offline.

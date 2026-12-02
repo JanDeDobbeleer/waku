@@ -23,6 +23,10 @@ struct WifiNetwork {
   QString icon;
   int state = kWifiUnsecured;
   int authAlg = 0;
+  QString profileName;
+  bool hidden = false;
+  bool enterprise = false;
+  bool owe = false;
   bool profileExists = false;
   bool autoConnect = false;
 
@@ -59,8 +63,8 @@ class WifiBackend : public QObject {
   virtual void queryCurrent() = 0;
   virtual void connectTo(const WifiNetwork& network, const QString& ssid, const QString& password,
                          bool hidden) = 0;
-  virtual void disconnectCurrent() = 0;
-  virtual void forget(const QString& profileName) = 0;
+  virtual void disconnectCurrent(const QString& ssid) = 0;
+  virtual void forget(const QString& ssid, const QString& profileName) = 0;
   virtual void setAutoConnect(const QString& ssid, bool autoConnect) = 0;
 
  signals:
@@ -69,6 +73,7 @@ class WifiBackend : public QObject {
   void connectFinished(int status, const QString& ssid, const waku::network::WifiNetwork& network);
   void connectFailed(const QString& message);
   void disconnected(const QString& profileName);
+  void operationFinished(const QString& operation, const QString& ssid, bool success);
 };
 
 std::unique_ptr<WifiBackend> createWlanBackend();

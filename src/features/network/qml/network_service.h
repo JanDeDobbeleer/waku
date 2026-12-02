@@ -31,6 +31,7 @@ struct NetworkStatus {
   QString ipAddress;
   // Empty when no VPN is connected.
   QString vpnName;
+  int connectivity = 0;
 
   bool operator==(const NetworkStatus&) const = default;
 };
@@ -105,6 +106,7 @@ class Network : public kernel::StatSource {
   Q_PROPERTY(QString ipAddress READ ipAddress NOTIFY updated FINAL)
   Q_PROPERTY(bool vpnActive READ vpnActive NOTIFY updated FINAL)
   Q_PROPERTY(QString vpnName READ vpnName NOTIFY updated FINAL)
+  Q_PROPERTY(int connectivity READ connectivity NOTIFY updated FINAL)
   Q_PROPERTY(QVariantList networks READ networks NOTIFY networksChanged FINAL)
   Q_PROPERTY(bool scanning READ scanning NOTIFY networksChanged FINAL)
   Q_PROPERTY(double rxBytesPerSecond READ rxBytesPerSecond NOTIFY throughputChanged FINAL)
@@ -135,6 +137,7 @@ class Network : public kernel::StatSource {
   QString ipAddress() const { return status_.ipAddress; }
   bool vpnActive() const { return !status_.vpnName.isEmpty(); }
   QString vpnName() const { return status_.vpnName; }
+  int connectivity() const { return status_.connectivity; }
   QVariantList networks() const { return networks_; }
   bool scanning() const { return scanning_; }
   double rxBytesPerSecond() const { return tracker_.rxBytesPerSecond(); }
@@ -162,9 +165,15 @@ class Network : public kernel::StatSource {
 
   // Starts a scan; `networks` follows.
   Q_INVOKABLE void refresh();
-  // Connects to a network of the last scan that has a saved profile; others (they need a password)
-  // are ignored. Returns whether a connect was started.
+  // Refreshes Windows connectivity without starting a Wi-Fi scan.
+  Q_INVOKABLE void refreshConnectivity();
+  // Connects to a saved or open network in the last scan.
   Q_INVOKABLE bool connectTo(const QString& ssid);
+  // Connects to a scanned network with a passphrase. Returns whether a connect was started.
+  Q_INVOKABLE bool connectTo(const QString& ssid, const QString& password);
+  Q_INVOKABLE bool connectHidden(const QString& ssid, const QString& password);
+  Q_INVOKABLE bool disconnectWifi(const QString& ssid);
+  Q_INVOKABLE bool forgetWifi(const QString& ssid);
   // Asks Windows to switch the Wi-Fi radio. Returns whether a request was started; otherwise
   // `wifiSwitchError` says why.
   Q_INVOKABLE bool setWifiEnabled(bool enabled);
@@ -177,6 +186,11 @@ class Network : public kernel::StatSource {
   void throughputChanged();
   void wifiChanged();
   void vpnChanged();
+  // reason: invalidCredential, networkNotAvailable, timeout, accessRevoked,
+  // unsupportedAuthenticationProtocol, or failure.
+  void wifiConnectionFailed(const QString& ssid, const QString& reason);
+  void wifiConnectionSucceeded(const QString& ssid);
+  void wifiOperationFinished(const QString& operation, const QString& ssid, bool success);
 
  protected:
   void sample() override;
@@ -204,6 +218,8 @@ class Network : public kernel::StatSource {
   QVariantList networks_;
   bool scanning_ = false;
   bool connecting_ = false;
+  QString connectingSsid_;
+  bool wifiOperationPending_ = false;
 
   std::unique_ptr<NetworkChangeWatcher> watcher_;
   QTimer changeTimer_;

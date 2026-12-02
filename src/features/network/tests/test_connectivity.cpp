@@ -42,6 +42,19 @@ TEST(Connectivity, WithoutVpn) {
   EXPECT_EQ(info.bars, 0);
 }
 
+TEST(Connectivity, LocalAndConstrainedConnectionsRemainVisible) {
+  auto wifi = wlan();
+  wifi.connectivity = 2;
+  WifiInfo info = classifyConnections({wifi}, std::nullopt);
+  EXPECT_EQ(info.name, "Home");
+  EXPECT_EQ(info.connectivity, 2);
+  auto wired = ethernet();
+  wired.connectivity = 1;
+  info = classifyConnections({wired}, std::nullopt);
+  EXPECT_TRUE(info.ethernet);
+  EXPECT_EQ(info.connectivity, 1);
+}
+
 TEST(Connectivity, VpnInterfaceTypes) {
   for (int type : {23, 53, 131}) EXPECT_TRUE(isVpnInterfaceType(type));
   for (int type : {6, 71, 0}) EXPECT_FALSE(isVpnInterfaceType(type));

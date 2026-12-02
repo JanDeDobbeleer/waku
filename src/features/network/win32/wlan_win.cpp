@@ -146,7 +146,8 @@ class Session {
     for (DWORD i = 0; i < list->dwNumberOfItems; ++i) {
       const WLAN_AVAILABLE_NETWORK& network = list->Network[i];
       QString ssid = decodeSsid(network.dot11Ssid);
-      if (ssid.trimmed().isEmpty()) ssid = hiddenNetworkName();
+      const bool hidden = ssid.isEmpty();
+      if (hidden) ssid = hiddenNetworkName();
       const auto existing = std::find_if(out.begin(), out.end(),
                                          [&](const WifiNetwork& n) { return n.ssid == ssid; });
       if (existing != out.end()) {
@@ -156,9 +157,17 @@ class Session {
       }
       WifiNetwork info;
       info.ssid = ssid;
+      info.hidden = hidden;
+      info.profileName = QString::fromWCharArray(network.strProfileName);
+      info.enterprise = network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_WPA ||
+                        network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_RSNA ||
+                        network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_WPA3_ENT ||
+                        network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_WPA3_ENT_192 ||
+                        network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_PQC_1X;
+      info.owe = network.dot11DefaultAuthAlgorithm == DOT11_AUTH_ALGO_OWE;
       info.quality = static_cast<int>(network.wlanSignalQuality);
       info.profileExists = (network.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) != 0;
-      info.autoConnect = isAutoConnect(guid, ssid);
+      info.autoConnect = isAutoConnect(guid, info.profileName);
       info.state = 0;
       if (network.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) info.state |= kWifiConnected;
       if (network.bSecurityEnabled) info.state |= kWifiSecured;
@@ -319,30 +328,51 @@ class WlanWorker : public QObject {
       const WifiConnectStatus status = connectAdapter(network, ssid, password, hidden);
       emit connectFinished(static_cast<int>(status), ssid, network);
     } catch (const winrt::hresult_error& error) {
-      emit connectFailed(kernel::toQString(error.message()));
+      if (error.code() == E_ACCESSDENIED)
+        emit connectFinished(static_cast<int>(WifiConnectStatus::AccessRevoked), ssid, network);
+      else
+        emit connectFailed(kernel::toQString(error.message()));
     } catch (const std::exception& error) {
       emit connectFailed(QString::fromUtf8(error.what()));
     }
   }
 
-  void disconnectCurrent() {
-    try {
-      waku::kernel::ensureWinrtApartment();
-      firstAdapter().Disconnect();
-    } catch (...) {
+  void disconnectCurrent(const QString& ssid) {
+    bool success = false;
+    if (session_.open()) {
+      for (const GUID& guid : session_.interfaces()) {
+        DWORD size = 0;
+        PVOID data = nullptr;
+        if (WlanQueryInterface(session_.handle(), &guid, wlan_intf_opcode_current_connection,
+                               nullptr, &size, &data, nullptr) != ERROR_SUCCESS)
+          continue;
+        WlanMemory owner(data);
+        if (!data || size < sizeof(WLAN_CONNECTION_ATTRIBUTES)) continue;
+        const auto* attributes = static_cast<const WLAN_CONNECTION_ATTRIBUTES*>(data);
+        if (attributes->isState != wlan_interface_state_connected ||
+            decodeSsid(attributes->wlanAssociationAttributes.dot11Ssid) != ssid)
+          continue;
+        success = WlanDisconnect(session_.handle(), &guid, nullptr) == ERROR_SUCCESS;
+        break;
+      }
     }
+    emit operationFinished(QStringLiteral("disconnect"), ssid, success);
   }
 
-  void forget(const QString& profileName) {
-    if (!session_.open()) return;
-    for (const GUID& guid : session_.interfaces()) session_.deleteProfile(guid, profileName);
+  void forget(const QString& ssid, const QString& profileName) {
+    bool success = false;
+    if (session_.open()) {
+      for (const GUID& guid : session_.interfaces())
+        success = session_.deleteProfile(guid, profileName) || success;
+    }
+    emit operationFinished(QStringLiteral("forget"), ssid, success);
   }
 
   void setAutoConnect(const QString& ssid, bool autoConnect) {
     if (!session_.open()) return;
     const auto current = session_.connected();
     const bool active = current && current->ssid == ssid;
-    if (active) disconnectCurrent();
+    if (active) disconnectCurrent(ssid);
     for (const GUID& guid : session_.interfaces()) {
       if (session_.isAutoConnect(guid, ssid) == autoConnect) continue;
       if (session_.setAutoConnect(guid, ssid, autoConnect)) break;
@@ -365,6 +395,7 @@ class WlanWorker : public QObject {
   void connectFinished(int status, const QString& ssid, const waku::network::WifiNetwork& network);
   void connectFailed(const QString& message);
   void disconnected(const QString& profileName);
+  void operationFinished(const QString& operation, const QString& ssid, bool success);
 
  private:
   WifiConnectStatus connectAdapter(const WifiNetwork& network, const QString& ssid,
@@ -464,6 +495,7 @@ class WlanBackend final : public WifiBackend {
     connect(worker_, &WlanWorker::connectFinished, this, &WifiBackend::connectFinished);
     connect(worker_, &WlanWorker::connectFailed, this, &WifiBackend::connectFailed);
     connect(worker_, &WlanWorker::disconnected, this, &WifiBackend::disconnected);
+    connect(worker_, &WlanWorker::operationFinished, this, &WifiBackend::operationFinished);
     thread_->setObjectName(QStringLiteral("WlanBackend"));
     thread_->start();
   }
@@ -519,12 +551,14 @@ class WlanBackend final : public WifiBackend {
         },
         Qt::QueuedConnection);
   }
-  void disconnectCurrent() override {
-    QMetaObject::invokeMethod(worker_, &WlanWorker::disconnectCurrent, Qt::QueuedConnection);
-  }
-  void forget(const QString& profileName) override {
+  void disconnectCurrent(const QString& ssid) override {
     QMetaObject::invokeMethod(
-        worker_, [w = worker_, profileName] { w->forget(profileName); }, Qt::QueuedConnection);
+        worker_, [w = worker_, ssid] { w->disconnectCurrent(ssid); }, Qt::QueuedConnection);
+  }
+  void forget(const QString& ssid, const QString& profileName) override {
+    QMetaObject::invokeMethod(
+        worker_, [w = worker_, ssid, profileName] { w->forget(ssid, profileName); },
+        Qt::QueuedConnection);
   }
   void setAutoConnect(const QString& ssid, bool autoConnect) override {
     QMetaObject::invokeMethod(

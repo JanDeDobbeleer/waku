@@ -16,22 +16,29 @@ class FakeWifiBackend final : public WifiBackend {
   void setUpdatesEnabled(bool enabled) override { updates = enabled; }
   void scan() override { ++scans; }
   void queryCurrent() override {}
-  void connectTo(const WifiNetwork& network, const QString& ssid, const QString&,
+  void connectTo(const WifiNetwork& network, const QString& ssid, const QString& password,
                  bool hidden) override {
-    connects.push_back({network.ssid, ssid, hidden});
+    connects.push_back({network.ssid, ssid, password, hidden});
   }
-  void disconnectCurrent() override {}
-  void forget(const QString&) override {}
+  void disconnectCurrent(const QString& ssid) override { disconnectedSsid = ssid; }
+  void forget(const QString& ssid, const QString& profileName) override {
+    forgottenSsid = ssid;
+    forgottenProfile = profileName;
+  }
   void setAutoConnect(const QString&, bool) override {}
 
   struct Connect {
     QString network;
     QString ssid;
+    QString password;
     bool hidden;
   };
   bool updates = false;
   int scans = 0;
   std::vector<Connect> connects;
+  QString disconnectedSsid;
+  QString forgottenSsid;
+  QString forgottenProfile;
 };
 
 // Counters the test sets; `reads` counts the calls.

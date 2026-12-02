@@ -18,6 +18,8 @@ struct ConnectionSnapshot {
   bool isWlan = false;
   int ianaType = 0;
   std::optional<int> signalBars;
+  // Windows connectivity level: 0 none, 1 local, 2 constrained, 3 internet.
+  int connectivity = 3;
 
   bool isVpn() const { return !isWlan && isVpnInterfaceType(ianaType); }
 };
@@ -29,6 +31,7 @@ struct WifiInfo {
   int exactQuality = -1;
   bool ethernet = false;
   std::string vpnName;
+  int connectivity = 0;
 
   bool operator==(const WifiInfo&) const = default;
 };
